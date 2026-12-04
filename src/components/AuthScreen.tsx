@@ -71,7 +71,7 @@ export function AuthScreen({
       >
         <div className="brand-mark">
           <span className="brand-orb" />
-          <span className="brand-word">Florisa</span>
+          <span className="brand-word">FLORISA</span>
         </div>
         <h1 className="auth-title">
           Un universo

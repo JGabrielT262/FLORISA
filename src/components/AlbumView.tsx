@@ -1,4 +1,4 @@
-import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deleteAlbum, deleteMemory, getAlbum, listMemories, updateAlbum } from '../api'
 import { avatarPath, colorVars, daysBetween, KINDS, formatDate, monthKey, useMediaUrl, useReducedMotion } from '../lib'
@@ -13,7 +13,7 @@ import { Avatar, Icon, Modal, Spinner, Tilt, useToast } from './ui'
 
 const AlbumMap = lazy(() => import('./Maps').then((m) => ({ default: m.AlbumMap })))
 
-type View = 'gallery' | 'carousel' | 'timeline' | 'map' | 'tree'
+export type AlbumViewMode = 'gallery' | 'carousel' | 'timeline' | 'map' | 'tree'
 
 /* ───────── Tarjeta de recuerdo ───────── */
 
@@ -126,153 +126,127 @@ function MonthHeader({ month, items }: { month: string; items: Memory[] }) {
   )
 }
 
-/* ───────── Carrusel 3D ───────── */
+/* ───────── Carrusel slider ancho ───────── */
 
-function CarouselCard({
-  memory,
-  angle,
-  radius,
-  rotation,
-  onClick,
-}: {
-  memory: Memory
-  angle: number
-  radius: number
-  rotation: MotionValue<number>
-  onClick: () => void
-}) {
-  const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
-  // Brillo según qué tan de frente está la tarjeta
-  const light = useTransform(rotation, (r) => {
-    const rel = (((angle + r) % 360) + 540) % 360 - 180
-    return 0.35 + 0.65 * Math.max(0, Math.cos((rel * Math.PI) / 180))
-  })
-  const filter = useTransform(light, (l) => `brightness(${l})`)
+function Carousel({ memories, onOpen }: { memories: Memory[]; onOpen: (id: string) => void }) {
+  const reduced = useReducedMotion()
+  const n = memories.length
+  const [active, setActive] = useState(0)
+  const drag = useRef<{ x: number; moved: boolean } | null>(null)
+  const idle = useRef(performance.now())
+
+  useEffect(() => setActive(0), [n])
+
+  const go = useCallback(
+    (dir: number) => {
+      idle.current = performance.now()
+      setActive((i) => ((i + dir) % n + n) % n)
+    },
+    [n],
+  )
+
+  useEffect(() => {
+    if (reduced || n < 2) return
+    const id = window.setInterval(() => {
+      if (drag.current) return
+      if (performance.now() - idle.current < 5600) return
+      go(1)
+    }, 1000)
+    return () => clearInterval(id)
+  }, [go, n, reduced])
+
+  const current = memories[active]!
+  const prev = memories[((active - 1) % n + n) % n]!
+  const next = memories[(active + 1) % n]!
+  const prev2 = memories[((active - 2) % n + n) % n]!
+  const next2 = memories[(active + 2) % n]!
+
   return (
-    <motion.button
-      type="button"
-      className="ccard"
-      style={{ transform: `rotateY(${angle}deg) translateZ(${radius}px)`, filter }}
-      onClick={onClick}
-      aria-label={memory.title || formatDate(memory.date)}
+    <div
+      className="carousel"
+      onPointerDown={(e) => {
+        drag.current = { x: e.clientX, moved: false }
+        idle.current = performance.now()
+      }}
+      onPointerMove={(e) => {
+        if (!drag.current) return
+        if (Math.abs(e.clientX - drag.current.x) > 8) drag.current.moved = true
+      }}
+      onPointerUp={(e) => {
+        if (!drag.current) return
+        const dx = e.clientX - drag.current.x
+        if (drag.current.moved && Math.abs(dx) > 26) go(dx < 0 ? 1 : -1)
+        drag.current = null
+      }}
+      onPointerCancel={() => {
+        drag.current = null
+      }}
+      onWheel={(e) => {
+        if (Math.abs(e.deltaY) < 8 && Math.abs(e.deltaX) < 8) return
+        go(Math.sign(e.deltaY || e.deltaX) > 0 ? 1 : -1)
+      }}
     >
+      <div className="carousel-stage">
+        {n > 4 && (
+          <>
+            <button type="button" className="ccard ghost left" onClick={() => go(-1)}>
+              <CarouselMedia memory={prev2} />
+            </button>
+            <button type="button" className="ccard ghost right" onClick={() => go(1)}>
+              <CarouselMedia memory={next2} />
+            </button>
+          </>
+        )}
+        {n > 1 && (
+          <>
+            <button type="button" className="ccard side left" onClick={() => go(-1)}>
+              <CarouselMedia memory={prev} />
+            </button>
+            <button type="button" className="ccard side right" onClick={() => go(1)}>
+              <CarouselMedia memory={next} />
+            </button>
+          </>
+        )}
+        <button type="button" className="ccard main" onClick={() => onOpen(current.id)}>
+          <CarouselMedia memory={current} />
+          <span className="ccard-caption">
+            <strong>{current.title || 'Un momento nuestro'}</strong>
+          </span>
+        </button>
+      </div>
+      <p className="carousel-meta">
+        <strong>{current.title || 'Un momento nuestro'}</strong>
+        <span>
+          {formatDate(current.date)}
+          {current.location ? ` · ${current.location}` : ''}
+        </span>
+      </p>
+      <div className="carousel-controls">
+        <button type="button" className="icon-btn glass" onClick={() => go(-1)} aria-label="Anterior">
+          <Icon name="back" />
+        </button>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpen(current.id)}>
+          Abrir recuerdo
+        </button>
+        <button type="button" className="icon-btn glass" onClick={() => go(1)} aria-label="Siguiente">
+          <Icon name="next" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function CarouselMedia({ memory }: { memory: Memory }) {
+  const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
+  return (
+    <>
       {url ? <img src={url} alt="" draggable={false} /> : <span className="thumb-empty" />}
       {memory.has_video && (
         <span className="badge glass ccard-badge">
           <Icon name="play" size={12} />
         </span>
       )}
-      <span className="ccard-caption">
-        <strong>{memory.title || formatDate(memory.date, { month: 'short' })}</strong>
-        {memory.title && <small>{formatDate(memory.date, { month: 'short' })}</small>}
-      </span>
-    </motion.button>
-  )
-}
-
-function Carousel({ memories, onOpen }: { memories: Memory[]; onOpen: (id: string) => void }) {
-  const reduced = useReducedMotion()
-  const n = memories.length
-  const step = 360 / Math.max(n, 1)
-  const cardW = 220
-  const radius = n <= 2 ? 260 : Math.max(280, Math.round(cardW / 2 / Math.tan(Math.PI / n)) + 40)
-  const target = useMotionValue(0)
-  const rotation = useSpring(target, { stiffness: 60, damping: 18 })
-  const ringTransform = useTransform(rotation, (r) => `translateZ(${-radius}px) rotateY(${r}deg)`)
-  const drag = useRef<{ x: number; start: number; moved: boolean } | null>(null)
-  const idle = useRef(0)
-
-  useEffect(() => {
-    if (reduced || n < 3) return
-    let raf = 0
-    let last = performance.now()
-    const tick = (now: number) => {
-      const dt = now - last
-      last = now
-      if (!drag.current && now - idle.current > 3500) target.set(target.get() - dt * 0.006)
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [n, reduced, target])
-
-  const snap = (to: number) => {
-    idle.current = performance.now()
-    target.set(Math.round(to / step) * step)
-  }
-  const frontIndex = () => {
-    const r = Math.round(-target.get() / step)
-    return ((r % n) + n) % n
-  }
-
-  return (
-    <div
-      className="carousel"
-      onPointerDown={(e) => {
-        drag.current = { x: e.clientX, start: target.get(), moved: false }
-        idle.current = performance.now()
-      }}
-      onPointerMove={(e) => {
-        if (!drag.current) return
-        const dx = e.clientX - drag.current.x
-        if (Math.abs(dx) > 5) drag.current.moved = true
-        target.set(drag.current.start + dx * 0.35)
-      }}
-      onPointerUp={() => {
-        if (drag.current?.moved) snap(target.get())
-        setTimeout(() => (drag.current = null))
-      }}
-      onPointerLeave={() => {
-        if (drag.current?.moved) snap(target.get())
-        drag.current = null
-      }}
-      onWheel={(e) => {
-        idle.current = performance.now()
-        snap(target.get() - Math.sign(e.deltaY || e.deltaX) * step)
-      }}
-    >
-      <div className="carousel-stage">
-        <motion.div className="carousel-ring" style={{ transform: ringTransform }}>
-          {memories.map((m, i) => (
-            <CarouselCard
-              key={m.id}
-              memory={m}
-              angle={i * step}
-              radius={radius}
-              rotation={rotation}
-              onClick={() => {
-                if (drag.current?.moved) return
-                if (frontIndex() === i) onOpen(m.id)
-                else {
-                  // girar por el camino más corto hasta esta tarjeta
-                  const cur = target.get()
-                  let delta = (-i * step - cur) % 360
-                  if (delta > 180) delta -= 360
-                  if (delta < -180) delta += 360
-                  snap(cur + delta)
-                }
-              }}
-            />
-          ))}
-        </motion.div>
-      </div>
-      <div className="carousel-floor" />
-      <div className="carousel-controls">
-        <button type="button" className="icon-btn glass" onClick={() => snap(target.get() + step)} aria-label="Anterior">
-          <Icon name="back" />
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
-          onClick={() => onOpen(memories[frontIndex()]!.id)}
-        >
-          Abrir recuerdo
-        </button>
-        <button type="button" className="icon-btn glass" onClick={() => snap(target.get() - step)} aria-label="Siguiente">
-          <Icon name="next" />
-        </button>
-      </div>
-    </div>
+    </>
   )
 }
 
@@ -430,6 +404,12 @@ export function AlbumView({
   onGone,
   onColor,
   startInvite,
+  view,
+  onView,
+  query,
+  onQuery,
+  onChrome,
+  onActiveMonth,
 }: {
   startInvite?: boolean
   albumId: string
@@ -437,13 +417,17 @@ export function AlbumView({
   onBack: () => void
   onGone: () => void
   onColor: (c: AlbumDetail['color']) => void
+  view: AlbumViewMode
+  onView: (v: AlbumViewMode) => void
+  query: string
+  onQuery: (q: string) => void
+  onChrome: (c: { kind: AlbumDetail['kind']; show: boolean } | null) => void
+  onActiveMonth: (month: string | null) => void
 }) {
   const toast = useToast()
   const [album, setAlbum] = useState<AlbumDetail | null>(null)
   const [memories, setMemories] = useState<Memory[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [view, setView] = useState<View>('gallery')
-  const [query, setQuery] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ memory: Memory | null } | null>(null)
   const [people, setPeople] = useState(Boolean(startInvite))
@@ -461,6 +445,15 @@ export function AlbumView({
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
   }, [menu])
+
+  useEffect(() => {
+    if (!album || !memories) {
+      onChrome(null)
+      return
+    }
+    onChrome({ kind: album.kind, show: memories.length > 0 || album.kind === 'family' })
+    return () => onChrome(null)
+  }, [album, memories, onChrome])
 
   const load = useCallback(async () => {
     try {
@@ -499,6 +492,38 @@ export function AlbumView({
   const order = view === 'timeline' ? chrono : filtered
   const openIndex = openId ? order.findIndex((m) => m.id === openId) : -1
   const open = openIndex >= 0 ? order[openIndex]! : null
+
+  const pinnedMonth = useRef<string | null>(null)
+  useEffect(() => {
+    if (view !== 'gallery') {
+      pinnedMonth.current = null
+      onActiveMonth(null)
+      return
+    }
+    const line = 100
+    const sync = () => {
+      const sections = [...document.querySelectorAll<HTMLElement>('.month[data-month]')]
+      let current: string | null = null
+      for (const el of sections) {
+        if (el.getBoundingClientRect().top <= line) current = el.dataset.month || null
+      }
+      let next: string | null = null
+      if (current) {
+        const head = document.querySelector(`.month[data-month="${CSS.escape(current)}"] .month-head`)
+        if (head instanceof HTMLElement && head.getBoundingClientRect().bottom < line) next = current
+      }
+      if (next === pinnedMonth.current) return
+      pinnedMonth.current = next
+      onActiveMonth(next)
+    }
+    sync()
+    window.addEventListener('scroll', sync, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', sync)
+      pinnedMonth.current = null
+      onActiveMonth(null)
+    }
+  }, [view, groups, onActiveMonth])
 
   if (error) {
     return (
@@ -565,9 +590,6 @@ export function AlbumView({
   )
   const heroActions = (
           <div className="album-hero-side">
-            <button type="button" className="btn btn-primary btn-add-top" onClick={() => setEditor({ memory: null })}>
-              <Icon name="plus" size={17} /> <span>Agregar recuerdo</span>
-            </button>
             <button type="button" className="avatars" onClick={() => setPeople(true)} title="Personas del álbum">
               {album.members.slice(0, 4).map((m) => (
                 <Avatar key={m.id} name={m.name} size={36} src={avatarPath(m)} />
@@ -641,33 +663,6 @@ export function AlbumView({
         </motion.header>
       )}
 
-      {(memories.length > 0 || album.kind === 'family') && (
-        <div className="toolbar glass">
-          <div className="segmented">
-            {(
-              [
-                ['gallery', 'grid', 'Galería'],
-                ['carousel', 'orbit', 'Carrusel 3D'],
-                ['timeline', 'timeline', 'Historia'],
-                ['map', 'pin', 'Mapa'],
-                ...(album.kind === 'family' ? ([['tree', 'tree', 'Árbol']] as const) : []),
-              ] as const
-            ).map(([v, icon, label]) => (
-              <button key={v} type="button" className={view === v ? 'active' : ''} onClick={() => setView(v)}>
-                {view === v && <motion.span layoutId="seg-pill" className="tab-pill" />}
-                <span>
-                  <Icon name={icon} size={16} /> <span className="hide-sm">{label}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-          <label className="search">
-            <Icon name="sparkle" size={16} />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar recuerdos, lugares…" />
-          </label>
-        </div>
-      )}
-
       {view === 'tree' ? (
         <FamilyTree album={album} meId={user.id} />
       ) : memories.length === 0 ? (
@@ -690,7 +685,7 @@ export function AlbumView({
         <p className="muted center-text">Nada coincide con “{query}”.</p>
       ) : view === 'gallery' ? (
         groups.map(([month, items]) => (
-          <section key={month} className="month">
+          <section key={month} className="month" data-month={month}>
             <MonthHeader month={month} items={items} />
             <div className="mosaic">
               {items.map((m, i) => (

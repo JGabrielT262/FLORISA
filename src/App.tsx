@@ -3,13 +3,20 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { acceptInvite, getToken, listAlbums, me, peekInvite, setToken } from './api'
 import { Background } from './Background'
 import { AlbumsHome } from './components/AlbumsHome'
-import { AlbumView } from './components/AlbumView'
+import { AlbumView, type AlbumViewMode } from './components/AlbumView'
 import { AuthScreen } from './components/AuthScreen'
 import { Profile } from './components/Profile'
 import { SettingsMenu, type SettingsAction } from './components/SettingsMenu'
 import { Avatar, Icon, Spinner, ToastProvider, Tilt, useToast } from './components/ui'
 import { avatarPath, COLORS, ROLE_LABEL } from './lib'
 import type { AlbumColor, AlbumSummary, InviteInfo, Role, SessionUser } from './types'
+
+const ALBUM_VIEWS = [
+  ['gallery', 'grid', 'Galería'],
+  ['carousel', 'orbit', 'Carrusel 3D'],
+  ['timeline', 'timeline', 'Historia'],
+  ['map', 'pin', 'Mapa'],
+] as const
 
 type Route =
   | { name: 'home'; create?: boolean }
@@ -121,6 +128,14 @@ function Shell() {
   const [invite, setInvite] = useState<InviteInfo | null>(null)
   const [tint, setTint] = useState<AlbumColor | null>(null)
   const [nonce, setNonce] = useState(0)
+  const [albumView, setAlbumView] = useState<AlbumViewMode>('gallery')
+  const [albumQuery, setAlbumQuery] = useState('')
+  const [albumChrome, setAlbumChrome] = useState<{ kind: string; show: boolean } | null>(null)
+  const [activeMonth, setActiveMonth] = useState<string | null>(null)
+  const onAlbumChrome = useCallback((c: { kind: string; show: boolean } | null) => setAlbumChrome(c), [])
+  const onActiveMonth = useCallback((m: string | null) => {
+    setActiveMonth((prev) => (prev === m ? prev : m))
+  }, [])
 
   const navigate = useCallback((r: Route) => {
     const path = r.name === 'album' ? `/album/${r.id}` : r.name === 'profile' ? '/perfil' : '/'
@@ -172,6 +187,14 @@ function Shell() {
   useEffect(() => {
     if (user && route.name !== 'album') void refreshAlbums()
   }, [user, route.name, refreshAlbums])
+
+  const albumId = route.name === 'album' ? route.id : null
+  useEffect(() => {
+    setAlbumView('gallery')
+    setAlbumQuery('')
+    setActiveMonth(null)
+    if (!albumId) setAlbumChrome(null)
+  }, [albumId])
 
   function logout() {
     setToken(null)
@@ -234,6 +257,12 @@ function Shell() {
         onBack={() => navigate({ name: 'home' })}
         onGone={() => navigate({ name: 'home' })}
         onColor={onColor}
+        view={albumView}
+        onView={setAlbumView}
+        query={albumQuery}
+        onQuery={setAlbumQuery}
+        onChrome={onAlbumChrome}
+        onActiveMonth={onActiveMonth}
       />
     )
   } else if (route.name === 'profile') {
@@ -268,11 +297,52 @@ function Shell() {
     <>
       <Background mode={user ? 'app' : 'login'} colors={bgColors} />
       {user && (
-        <motion.nav className="topbar glass" initial={{ y: -60, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>
+        <motion.nav
+          className={`topbar glass ${albumChrome?.show ? 'topbar-album' : ''}`}
+          initial={{ y: -60, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+        >
           <button type="button" className="brand-mark small" onClick={() => navigate({ name: 'home' })}>
             <span className="brand-orb" />
-            <span className="brand-word">Florisa</span>
+            <span className="brand-word">FLORISA</span>
+            {albumChrome?.show && albumView === 'gallery' && (
+              <span className={`topbar-month${activeMonth ? ' on' : ''}`} title="Mes en vista" aria-hidden={!activeMonth}>
+                {activeMonth ? activeMonth.replace(' de ', ' ') : '\u00a0'}
+              </span>
+            )}
           </button>
+          {albumChrome?.show && (
+            <div className="topbar-views">
+              <div className="segmented">
+                {(
+                  [
+                    ...ALBUM_VIEWS,
+                    ...(albumChrome.kind === 'family' ? ([['tree', 'tree', 'Árbol']] as const) : []),
+                  ] as const
+                ).map(([v, icon, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className={albumView === v ? 'active' : ''}
+                    onClick={() => setAlbumView(v)}
+                  >
+                    {albumView === v && <motion.span layoutId="topbar-seg-pill" className="tab-pill" />}
+                    <span>
+                      <Icon name={icon} size={16} /> <span className="hide-sm">{label}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <label className="search topbar-search">
+                <Icon name="sparkle" size={16} />
+                <input
+                  value={albumQuery}
+                  onChange={(e) => setAlbumQuery(e.target.value)}
+                  placeholder="Buscar recuerdos, lugares…"
+                />
+              </label>
+            </div>
+          )}
           <div className="topbar-right">
             <button
               type="button"

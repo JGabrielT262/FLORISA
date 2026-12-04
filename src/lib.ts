@@ -62,7 +62,8 @@ export function initials(name: string) {
 }
 
 export function inviteLink(code: string) {
-  return `${window.location.origin}/?invite=${encodeURIComponent(code)}`
+  const base = String(import.meta.env.VITE_APP_URL || window.location.origin).replace(/\/$/, '')
+  return `${base}/?invite=${encodeURIComponent(code)}`
 }
 
 export function mapsLink(place: string) {

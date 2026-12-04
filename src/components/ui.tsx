@@ -285,8 +285,10 @@ export function Avatar({ name, size = 34, src }: { name: string; size?: number; 
 export function Spinner({ label }: { label?: string }) {
   return (
     <div className="spinner-wrap" role="status">
-      <span className="spinner" />
-      {label && <span>{label}</span>}
+      <div className="spinner-card glass">
+        <span className="spinner" />
+        {label && <span>{label}</span>}
+      </div>
     </div>
   )
 }

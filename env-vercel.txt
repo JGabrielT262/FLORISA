@@ -6,3 +6,6 @@ DATABASE_URL=
 
 # El mismo JWT_SECRET de tu .env local
 JWT_SECRET=
+
+# URL pública de la app para links de invitación
+VITE_APP_URL=https://florisa-sigma.vercel.app

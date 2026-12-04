@@ -11,6 +11,8 @@ import type {
 } from './types'
 
 const TOKEN_KEY = 'florisa-token'
+/** En Vercel: URL pública de la API (Railway). En local vacío → proxy de Vite. */
+const API_BASE = String(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY)
@@ -39,7 +41,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   let res: Response
   try {
-    res = await fetch(`/api${path}`, { ...init, headers })
+    res = await fetch(`${API_BASE}/api${path}`, { ...init, headers })
   } catch {
     throw new ApiError(0, 'No hay conexión con el servidor')
   }
@@ -48,7 +50,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const fallback =
       res.status === 404
-        ? 'No se encontró el servicio. ¿Está corriendo la API? (npm run dev)'
+        ? 'No se pudo conectar con Florisa. Espera un momento e inténtalo de nuevo.'
         : res.status === 401
           ? 'Sesión expirada. Vuelve a entrar.'
           : `Error ${res.status}`
@@ -147,7 +149,7 @@ export function blobUrl(path: string): Promise<string | null> {
   if (cached) return cached
   const token = getToken()
   if (!token) return Promise.resolve(null)
-  const p = fetch(`/api${path}`, { headers: { Authorization: `Bearer ${token}` } })
+  const p = fetch(`${API_BASE}/api${path}`, { headers: { Authorization: `Bearer ${token}` } })
     .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))
     .catch(() => null)
     .then((u) => {

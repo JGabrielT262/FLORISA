@@ -153,6 +153,7 @@ async function migrate() {
     ALTER TABLE memories ADD COLUMN IF NOT EXISTS video_mime TEXT;
     ALTER TABLE memories ADD COLUMN IF NOT EXISTS music BYTEA;
     ALTER TABLE memories ADD COLUMN IF NOT EXISTS music_mime TEXT;
+    ALTER TABLE memories ADD COLUMN IF NOT EXISTS music_start REAL NOT NULL DEFAULT 0;
     ALTER TABLE memories ADD COLUMN IF NOT EXISTS thumb BYTEA;
     ALTER TABLE memories ADD COLUMN IF NOT EXISTS thumb_mime TEXT;
     ALTER TABLE memories ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
@@ -336,7 +337,7 @@ function fileFrom(req: Request, name: string) {
 }
 
 const MEMORY_COLUMNS = `
-  m.id, m.album_id, m.title, m.note, m.location, m.music_title, m.lat, m.lng,
+  m.id, m.album_id, m.title, m.note, m.location, m.music_title, m.music_start, m.lat, m.lng,
   m.memory_date::text AS date,
   (m.photo IS NOT NULL) AS has_photo,
   (m.video IS NOT NULL) AS has_video,
@@ -910,7 +911,10 @@ function readMemoryFields(req: Request) {
   const hasCoords =
     req.body.lat !== undefined && req.body.lat !== '' && req.body.lng !== undefined && req.body.lng !== '' &&
     Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
-  return { title, note, location, musicTitle, date, lat: hasCoords ? lat : null, lng: hasCoords ? lng : null }
+  // Desde qué segundo suena la canción (fragmento de 15 s)
+  const ms = Number(req.body.music_start)
+  const musicStart = Number.isFinite(ms) && ms > 0 ? Math.min(ms, 36000) : 0
+  return { title, note, location, musicTitle, musicStart, date, lat: hasCoords ? lat : null, lng: hasCoords ? lng : null }
 }
 
 /** Lo que se acaba de subir queda en memoria: se sirve sin volver a la base. */
@@ -939,8 +943,8 @@ app.post('/api/albums/:id/memories', auth, mediaUpload, async (req: AuthedReques
   await pool.query(
     `INSERT INTO memories
       (id, album_id, created_by, title, note, location, music_title, memory_date,
-       photo, photo_mime, video, video_mime, music, music_mime, thumb, thumb_mime, lat, lng)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+       photo, photo_mime, video, video_mime, music, music_mime, thumb, thumb_mime, lat, lng, music_start)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
     [
       id,
       albumId,
@@ -960,6 +964,7 @@ app.post('/api/albums/:id/memories', auth, mediaUpload, async (req: AuthedReques
       thumb?.mimetype ?? null,
       f.lat,
       f.lng,
+      f.musicStart,
     ],
   )
   memoryOwner.set(id, { album_id: albumId, created_by: req.userId! })
@@ -1004,7 +1009,7 @@ app.put('/api/memories/:id', auth, mediaUpload, async (req: AuthedRequest, res) 
 
   await pool.query(
     `UPDATE memories SET
-      title=$2, note=$3, location=$4, music_title=$5, memory_date=$6, lat=$18, lng=$19,
+      title=$2, note=$3, location=$4, music_title=$5, memory_date=$6, lat=$18, lng=$19, music_start=$20,
       photo      = CASE WHEN $7::boolean THEN $8  ELSE photo END,
       photo_mime = CASE WHEN $7::boolean THEN $9  ELSE photo_mime END,
       video      = CASE WHEN $7::boolean THEN $10 ELSE video END,
@@ -1034,6 +1039,7 @@ app.put('/api/memories/:id', auth, mediaUpload, async (req: AuthedRequest, res) 
       thumb?.mimetype ?? null,
       f.lat,
       f.lng,
+      removeMusic ? 0 : f.musicStart,
     ],
   )
   if (replaceVisual) for (const k of ['photo', 'video', 'thumb']) mediaDrop(`m:${id}:${k}`)

@@ -319,9 +319,26 @@ function Shell() {
           <button type="button" className="brand-mark small" onClick={() => navigate({ name: 'home' })}>
             <span className="brand-orb" />
             <span className="brand-word">FLORISA</span>
-            {albumChrome?.show && albumView === 'gallery' && (
-              <span className={`topbar-month${activeMonth ? ' on' : ''}`} title="Mes en vista" aria-hidden={!activeMonth}>
-                {activeMonth ? activeMonth.replace(' de ', ' ') : '\u00a0'}
+            {albumChrome?.show && (
+              <span
+                className={`topbar-month${albumView === 'gallery' && activeMonth ? ' on' : ''}`}
+                title="Mes en vista"
+                aria-hidden={!(albumView === 'gallery' && activeMonth)}
+              >
+                <AnimatePresence initial={false}>
+                  {albumView === 'gallery' && activeMonth && (
+                    <motion.span
+                      key={activeMonth}
+                      className="topbar-month-text"
+                      initial={{ opacity: 0, y: 14, filter: 'blur(4px)' }}
+                      animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                      exit={{ opacity: 0, y: -14, filter: 'blur(4px)' }}
+                      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      {activeMonth.replace(' de ', ' ')}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
               </span>
             )}
           </button>
@@ -350,14 +367,6 @@ function Shell() {
                   </button>
                 ))}
               </div>
-              <label className="search topbar-search">
-                <Icon name="sparkle" size={16} />
-                <input
-                  value={albumQuery}
-                  onChange={(e) => setAlbumQuery(e.target.value)}
-                  placeholder="Buscar recuerdos, lugares…"
-                />
-              </label>
             </div>
           )}
           <div className="topbar-right">

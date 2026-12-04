@@ -7,6 +7,7 @@ import { reversePlace, type Place } from '../geo'
 
 const LocationPicker = lazy(() => import('./Maps').then((m) => ({ default: m.LocationPicker })))
 import { Icon, Modal, useToast } from './ui'
+import { AudioTrimmer } from './AudioTrimmer'
 
 const MAX_VIDEO_SECONDS = 90
 const MAX_VIDEO_MB = 60
@@ -49,6 +50,16 @@ function EditorBody({
   const [music, setMusic] = useState<File | null>(null)
   const [musicTitle, setMusicTitle] = useState(memory?.music_title ?? '')
   const [removeMusic, setRemoveMusic] = useState(false)
+  const [musicStart, setMusicStart] = useState(memory?.music_start ?? 0)
+  const [musicFileUrl, setMusicFileUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!music) return setMusicFileUrl(null)
+    const u = URL.createObjectURL(music)
+    setMusicFileUrl(u)
+    return () => URL.revokeObjectURL(u)
+  }, [music])
+  const savedMusic = useMediaUrl(memory?.id, 'music', Boolean(memory?.has_music) && !music && !removeMusic)
+  const musicSrc = musicFileUrl ?? (removeMusic ? null : savedMusic)
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -140,6 +151,7 @@ function EditorBody({
     form.set('lat', place ? String(place.lat) : '')
     form.set('lng', place ? String(place.lng) : '')
     form.set('music_title', musicTitle)
+    form.set('music_start', String(musicStart))
     setBusy(true)
     setError(null)
     setProgress(0)
@@ -296,6 +308,7 @@ function EditorBody({
                     return
                   }
                   setMusic(f)
+                  setMusicStart(0)
                   setRemoveMusic(false)
                   if (!musicTitle) setMusicTitle(f.name.replace(/\.\w+$/, '').replace(/[_-]+/g, ' '))
                 }}
@@ -324,8 +337,9 @@ function EditorBody({
                 </button>
               </>
             )}
-            {!hasMusic && <small className="muted">Sonará al abrir el recuerdo</small>}
+            {!hasMusic && <small className="muted">Elige una canción y sus 15 segundos favoritos</small>}
           </div>
+          {hasMusic && musicSrc && <AudioTrimmer src={musicSrc} start={musicStart} onChange={setMusicStart} />}
         </div>
 
         {error && (

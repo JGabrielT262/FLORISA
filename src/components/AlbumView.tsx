@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deleteAlbum, deleteMemory, getAlbum, listMemories, updateAlbum } from '../api'
+import { hoverEnd, hoverStart, playClip, stopClip } from '../music'
 import { avatarPath, colorVars, daysBetween, KINDS, formatDate, monthKey, useMediaUrl, useReducedMotion } from '../lib'
 import type { AlbumDetail, Memory, SessionUser } from '../types'
 import { AlbumWizard } from './AlbumWizard'
@@ -40,6 +41,8 @@ function MemoryCard({
       whileInView={{ opacity: 1, y: 0, scale: 1 }}
       viewport={{ once: true, margin: '-40px' }}
       transition={{ type: 'spring', stiffness: 110, damping: 18, delay: (index % 8) * 0.04 }}
+      onMouseEnter={memory.has_music ? () => hoverStart(memory.id, memory.music_start ?? 0) : undefined}
+      onMouseLeave={memory.has_music ? hoverEnd : undefined}
     >
       <Tilt className="mcard" max={featured ? 5 : 8} onClick={onOpen}>
         <button type="button" className="mcard-btn" aria-label={memory.title || formatDate(memory.date)}>
@@ -128,7 +131,15 @@ function MonthHeader({ month, items }: { month: string; items: Memory[] }) {
 
 /* ───────── Carrusel 3D (coverflow) ───────── */
 
-function Carousel({ memories, onOpen }: { memories: Memory[]; onOpen: (id: string) => void }) {
+function Carousel({
+  memories,
+  onOpen,
+  suspended,
+}: {
+  memories: Memory[]
+  onOpen: (id: string) => void
+  suspended: boolean
+}) {
   const reduced = useReducedMotion()
   const n = memories.length
   const [active, setActive] = useState(0)
@@ -138,6 +149,10 @@ function Carousel({ memories, onOpen }: { memories: Memory[]; onOpen: (id: strin
   const wheelAt = useRef(0)
 
   useEffect(() => setActive(0), [n])
+  const memoriesRef = useRef(memories)
+  memoriesRef.current = memories
+  const activeRef = useRef(active)
+  activeRef.current = active
 
   const go = useCallback(
     (dir: number) => {
@@ -151,7 +166,8 @@ function Carousel({ memories, onOpen }: { memories: Memory[]; onOpen: (id: strin
     if (!playing || n < 2) return
     const id = window.setInterval(() => {
       if (drag.current) return
-      if (performance.now() - idle.current < 4200) return
+      // con canción, la foto se queda más tiempo para que la música se disfrute
+      if (performance.now() - idle.current < (memoriesRef.current[activeRef.current]?.has_music ? 9000 : 4200)) return
       idle.current = performance.now()
       setActive((i) => (i + 1) % n)
     }, 500)
@@ -169,6 +185,17 @@ function Carousel({ memories, onOpen }: { memories: Memory[]; onOpen: (id: strin
   }, [go])
 
   const current = memories[active]!
+
+  // La música acompaña a la foto: al pasar a otra, una canción se funde con la siguiente
+  useEffect(() => {
+    if (suspended) return
+    const t = window.setTimeout(() => {
+      if (current.has_music) void playClip('carousel', current.id, current.music_start ?? 0, 1400)
+      else stopClip('carousel', 1400)
+    }, 250)
+    return () => clearTimeout(t)
+  }, [current.id, current.has_music, current.music_start, suspended])
+  useEffect(() => () => stopClip('carousel', 900), [])
   const ambient = useMediaUrl(current.id, 'thumb', current.has_thumb)
   const reach = n >= 7 ? 3 : Math.floor((n - 1) / 2) + (n % 2 === 0 && n > 1 ? 1 : 0)
 
@@ -360,7 +387,13 @@ function TimelineItem({
         <small>{mon}</small>
       </span>
       <span className="tl-arm" aria-hidden="true" />
-      <button type="button" className="tl-card" onClick={onOpen}>
+      <button
+        type="button"
+        className="tl-card"
+        onClick={onOpen}
+        onMouseEnter={memory.has_music ? () => hoverStart(memory.id, memory.music_start ?? 0) : undefined}
+        onMouseLeave={memory.has_music ? hoverEnd : undefined}
+      >
         <span className="tl-photo">
           {url ? <img src={url} alt="" loading="lazy" /> : <span className="thumb-empty" />}
           {memory.has_video && (
@@ -780,7 +813,7 @@ export function AlbumView({
           <AlbumMap memories={filtered} onOpen={setOpenId} />
         </Suspense>
       ) : view === 'carousel' ? (
-        <Carousel memories={filtered} onOpen={setOpenId} />
+        <Carousel memories={filtered} onOpen={setOpenId} suspended={openId !== null} />
       ) : (
         <Timeline memories={chrono} startDate={album.start_date} onOpen={setOpenId} />
       )}

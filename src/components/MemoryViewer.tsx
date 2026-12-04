@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { blobUrl, mediaPath } from '../api'
+import { CLIP_SECONDS, clipProgress, pauseClip, playClip, resume, stopClip, useMusic } from '../music'
 import { googleMapsLink } from '../geo'
 import { avatarPath, daysBetween, formatDate, mapsLink, todayIso, useMediaUrl } from '../lib'
 import type { AlbumKind, Memory } from '../types'
@@ -9,36 +10,35 @@ import { Avatar, Icon, useScrollLock } from './ui'
 
 const MiniMap = lazy(() => import('./Maps').then((m) => ({ default: m.MiniMap })))
 
-function MusicPlayer({ src, title, autoPlay }: { src: string; title: string; autoPlay: boolean }) {
-  const audio = useRef<HTMLAudioElement>(null)
-  const [playing, setPlaying] = useState(false)
-  const [t, setT] = useState(0)
-  const [d, setD] = useState(0)
+function MusicPlayer({ memoryId, start, title }: { memoryId: string; start: number; title: string }) {
+  const music = useMusic()
+  const [p, setP] = useState(0)
+  const mine = music.memoryId === memoryId
+  const playing = mine && music.playing
+
+  // Suena al abrir (con fundido) y se apaga al cerrar
+  useEffect(() => {
+    void playClip('viewer', memoryId, start)
+    return () => stopClip('viewer')
+  }, [memoryId, start])
 
   useEffect(() => {
-    const a = audio.current
-    if (!a || !autoPlay) return
-    a.volume = 0.8
-    a.play().catch(() => setPlaying(false))
-  }, [src, autoPlay])
+    let raf = 0
+    const tick = () => {
+      setP(clipProgress())
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [])
 
-  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
-
+  const secs = Math.round(p * CLIP_SECONDS)
   return (
     <div className={`player glass ${playing ? 'playing' : ''}`}>
-      <audio
-        ref={audio}
-        src={src}
-        loop
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setD(e.currentTarget.duration)}
-      />
       <button
         type="button"
         className="player-btn"
-        onClick={() => (playing ? audio.current?.pause() : audio.current?.play())}
+        onClick={() => (playing ? pauseClip() : mine ? resume() : void playClip('viewer', memoryId, start))}
         aria-label={playing ? 'Pausar música' : 'Reproducir música'}
       >
         <Icon name={playing ? 'pause' : 'play'} size={18} />
@@ -52,21 +52,11 @@ function MusicPlayer({ src, title, autoPlay }: { src: string; title: string; aut
           </span>
           {title || 'Canción del recuerdo'}
         </span>
-        <input
-          type="range"
-          min={0}
-          max={d || 0}
-          step={0.1}
-          value={t}
-          onChange={(e) => {
-            if (audio.current) audio.current.currentTime = Number(e.target.value)
-          }}
-          aria-label="Posición"
-        />
+        <span className="player-bar" aria-hidden="true">
+          <span style={{ width: `${(mine ? p : 0) * 100}%` }} />
+        </span>
       </div>
-      <small className="player-time">
-        {fmt(t)} / {fmt(d)}
-      </small>
+      <small className="player-time">0:{String(mine ? secs : 0).padStart(2, '0')} / 0:{CLIP_SECONDS}</small>
     </div>
   )
 }
@@ -191,7 +181,6 @@ export function MemoryViewer({
   const photo = useMediaUrl(memory?.id, 'photo', Boolean(memory?.has_photo && !memory?.has_video))
   const thumb = useMediaUrl(memory?.id, 'thumb', Boolean(memory?.has_thumb))
   const video = useMediaUrl(memory?.id, 'video', Boolean(memory?.has_video))
-  const music = useMediaUrl(memory?.id, 'music', Boolean(memory?.has_music))
 
   // Precarga la foto anterior y la siguiente: pasar de una a otra es instantáneo
   useEffect(() => {
@@ -407,7 +396,9 @@ export function MemoryViewer({
                   )}
                 </div>
 
-                {music && <MusicPlayer src={music} title={memory.music_title} autoPlay />}
+                {memory.has_music && (
+                  <MusicPlayer memoryId={memory.id} start={memory.music_start ?? 0} title={memory.music_title} />
+                )}
                 </div>
 
                 {list.length > 1 && onJump && (

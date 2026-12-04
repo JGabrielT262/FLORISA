@@ -101,6 +101,7 @@ export type Memory = {
   lat: number | null
   lng: number | null
   music_title: string
+  music_start?: number
   date: string
   has_photo: boolean
   has_video: boolean

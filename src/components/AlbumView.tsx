@@ -405,9 +405,7 @@ export function AlbumView({
   onColor,
   startInvite,
   view,
-  onView,
   query,
-  onQuery,
   onChrome,
   onActiveMonth,
 }: {
@@ -418,9 +416,7 @@ export function AlbumView({
   onGone: () => void
   onColor: (c: AlbumDetail['color']) => void
   view: AlbumViewMode
-  onView: (v: AlbumViewMode) => void
   query: string
-  onQuery: (q: string) => void
   onChrome: (c: { kind: AlbumDetail['kind']; show: boolean } | null) => void
   onActiveMonth: (month: string | null) => void
 }) {

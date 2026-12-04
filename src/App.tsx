@@ -258,9 +258,7 @@ function Shell() {
         onGone={() => navigate({ name: 'home' })}
         onColor={onColor}
         view={albumView}
-        onView={setAlbumView}
         query={albumQuery}
-        onQuery={setAlbumQuery}
         onChrome={onAlbumChrome}
         onActiveMonth={onActiveMonth}
       />

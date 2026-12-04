@@ -1050,24 +1050,31 @@ app.get('/api/memories/:id/:kind', auth, async (req: AuthedRequest, res) => {
   const kind = req.params.kind as keyof typeof MEDIA
   if (!(kind in MEDIA)) throw new HttpError(404, 'No encontrado')
   const id = str(req.params.id, 40)
-  await memoryAccess(req.userId!, id) // casi siempre sale de la caché, sin ir a la base
   const key = `m:${id}:${kind}`
   let file = mediaGet(key)
-  if (!file) file = await loadMemoryFile(id, kind)
+  if (!file) file = await loadMemoryFile(id, kind, req.userId!)
   if (!file) throw new HttpError(404, 'Sin archivo')
-  sendFile(req, res, file)
+  sendFile(req, res, file, kind)
 })
 
 const inflight = new Map<string, Promise<CachedFile | undefined>>()
 
 /** Trae un archivo de la base una sola vez aunque lo pidan varios a la vez. */
-function loadMemoryFile(id: string, kind: keyof typeof MEDIA) {
+function loadMemoryFile(id: string, kind: keyof typeof MEDIA, userId?: string) {
   const key = `m:${id}:${kind}`
   const running = inflight.get(key)
   if (running) return running
   const [col, mimeCol, fallback] = MEDIA[kind]
   const p = pool
-    .query(`SELECT ${col} AS data, ${mimeCol} AS mime FROM memories WHERE id = $1`, [id])
+    .query(
+      userId
+        ? `SELECT ${col} AS data, ${mimeCol} AS mime
+           FROM memories m
+           JOIN album_members am ON am.album_id = m.album_id
+           WHERE m.id = $1 AND am.user_id = $2`
+        : `SELECT ${col} AS data, ${mimeCol} AS mime FROM memories WHERE id = $1`,
+      userId ? [id, userId] : [id],
+    )
     .then(({ rows }) => {
       const row = rows[0] as { data: Buffer | null; mime: string | null } | undefined
       if (!row?.data) return undefined
@@ -1080,10 +1087,11 @@ function loadMemoryFile(id: string, kind: keyof typeof MEDIA) {
   return p
 }
 
-function sendFile(req: Request, res: Response, file: CachedFile) {
+function sendFile(req: Request, res: Response, file: CachedFile, kind?: keyof typeof MEDIA) {
   res.setHeader('ETag', file.etag)
-  // Se puede guardar, pero se confirma antes de usar (si cambió, llega lo nuevo)
-  res.setHeader('Cache-Control', 'private, no-cache')
+  // thumbs cambian poco y son lo más pedido: los dejamos cacheables en navegador
+  if (kind === 'thumb') res.setHeader('Cache-Control', 'private, max-age=86400, stale-while-revalidate=604800')
+  else res.setHeader('Cache-Control', 'private, no-cache')
   if (req.headers['if-none-match'] === file.etag) {
     res.status(304).end()
     return

@@ -12,17 +12,22 @@ import {
   nextAnniversary,
   processPhoto,
   todayIso,
+  elapsed,
   useBlob,
+  useMediaUrl,
 } from '../lib'
 import type { AlbumSummary, SessionUser, UserStats } from '../types'
-import { Avatar, Icon, Spinner, Tilt, useToast } from './ui'
+import { Avatar, Icon, Spinner, useToast } from './ui'
 
 function StoryCard({ album, onOpen, index }: { album: AlbumSummary; onOpen: () => void; index: number }) {
   const cover = useBlob(albumCoverPath(album))
+  const thumb = useMediaUrl(album.preview_ids[0], 'thumb', !cover && Boolean(album.preview_ids[0]))
+  const img = cover ?? thumb
   const k = KINDS[album.kind]
   const d = album.details ?? {}
   const started = album.start_date && album.start_date <= todayIso()
   const anniv = started && album.kind !== 'family' ? nextAnniversary(album.start_date!) : null
+  const total = started ? elapsed(album.start_date!).totalDays : 0
   const who =
     album.kind === 'couple'
       ? [d.partner_a, d.partner_b].filter(Boolean).join(' & ')
@@ -32,35 +37,51 @@ function StoryCard({ album, onOpen, index }: { album: AlbumSummary; onOpen: () =
           : ''
         : d.group_name || ''
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 30, rotateX: 20 }}
-      animate={{ opacity: 1, y: 0, rotateX: 0 }}
-      transition={{ delay: 0.1 * index }}
+    <motion.button
+      type="button"
+      className="pstory glass"
+      style={colorVars(album.color)}
+      onClick={onOpen}
+      initial={{ opacity: 0, y: 24 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.25 + 0.08 * index }}
+      whileHover={{ y: -4 }}
     >
-      <Tilt className="story glass" max={8} onClick={onOpen} style={colorVars(album.color)}>
-        <span className="story-cover" style={cover ? { backgroundImage: `url(${cover})` } : undefined}>
-          <span className="kind-pill">
-            <Icon name={k.icon} size={13} /> {k.label}
+      <span className="pstory-img">
+        {img ? <img src={img} alt="" draggable={false} /> : <span className="pstory-img-empty" />}
+        <span className="pstory-kind">
+          <Icon name={k.icon} size={12} /> {k.label}
+        </span>
+      </span>
+      <span className="pstory-body">
+        <strong className="pstory-title">{album.name}</strong>
+        {who && <small className="pstory-who">{who}</small>}
+        {started ? (
+          <span className="pstory-days">
+            <b>{total.toLocaleString('es')}</b> días {k.togetherLabel}
+            <small>{durationText(album.start_date)}</small>
+          </span>
+        ) : (
+          <span className="pstory-days">
+            <b>{album.memory_count}</b> {album.memory_count === 1 ? 'recuerdo' : 'recuerdos'}
+          </span>
+        )}
+        <span className="pstory-chips">
+          {anniv && (
+            <span className="pstory-chip">
+              <Icon name="gift" size={12} />
+              {anniv.daysLeft === 0 ? '¡Hoy es su aniversario!' : `Aniversario en ${anniv.daysLeft} días`}
+            </span>
+          )}
+          <span className="pstory-chip">
+            <Icon name="image" size={12} /> {album.memory_count}
+          </span>
+          <span className="pstory-chip">
+            <Icon name="users" size={12} /> {album.member_count}
           </span>
         </span>
-        <span className="story-body">
-          <strong>{album.name}</strong>
-          {who && <small className="muted">{who}</small>}
-          {started ? (
-            <span className="story-time">
-              <Icon name="infinity" size={15} /> {durationText(album.start_date)} {k.togetherLabel}
-            </span>
-          ) : (
-            <span className="muted small">{album.memory_count} recuerdos</span>
-          )}
-          {anniv && (
-            <small className="muted">
-              {anniv.daysLeft === 0 ? '¡Hoy es su aniversario! 🎉' : `Aniversario en ${anniv.daysLeft} días`}
-            </small>
-          )}
-        </span>
-      </Tilt>
-    </motion.div>
+      </span>
+    </motion.button>
   )
 }
 
@@ -141,22 +162,25 @@ export function Profile({
   }
 
   const bday = user.birthday ? nextAnniversary(user.birthday) : null
+  const photos = (albums ?? []).flatMap((a) => a.preview_ids.map((id) => ({ id, album: a }))).slice(0, 8)
   const stories = (albums ?? []).filter((a) => a.kind !== 'other' || a.start_date)
   const statItems: [string, string, number | undefined][] = [
-    ['image', 'Álbumes', stats?.albums],
-    ['sparkle', 'Recuerdos subidos', stats?.memories],
+    ['grid', 'Álbumes', stats?.albums],
+    ['sparkle', 'Recuerdos', stats?.memories],
     ['video', 'Videos', stats?.videos],
-    ['users', 'Personas en tu universo', stats?.people],
+    ['users', 'Personas', stats?.people],
     ['pin', 'Lugares', stats?.places],
   ]
 
   return (
     <main className="page profile">
       <motion.section
-        className="profile-hero glass glass-strong"
-        initial={{ opacity: 0, y: 30, rotateX: 12 }}
-        animate={{ opacity: 1, y: 0, rotateX: 0 }}
+        className="phero glass"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
       >
+        <ProfileBanner ids={photos.slice(0, 5).map((p) => p.id)} />
+        <div className="phero-main">
         <div className="profile-avatar">
           <Avatar name={user.name} size={128} src={avatarPath(user)} />
           <button
@@ -212,9 +236,9 @@ export function Profile({
           </form>
         ) : (
           <div className="profile-info">
-            <h1 className="display">{user.name}</h1>
+            <h1 className="phero-name">{user.name}</h1>
             {user.bio ? <p className="lead">{user.bio}</p> : <p className="muted">Agrega una frase sobre ti ✨</p>}
-            <ul className="profile-meta">
+            <ul className="phero-meta">
               <li>
                 <Icon name="mail" size={15} /> {user.email}
               </li>
@@ -230,7 +254,7 @@ export function Profile({
                 </li>
               )}
             </ul>
-            <div className="profile-actions">
+            <div className="phero-actions">
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing(true)}>
                 <Icon name="edit" size={16} /> Editar perfil
               </button>
@@ -258,29 +282,33 @@ export function Profile({
             )}
           </div>
         )}
+        </div>
       </motion.section>
 
-      <section className="stats">
+      <section className="pstats glass">
         {statItems.map(([icon, label, value], i) => (
           <motion.div
             key={label}
-            className="stat glass"
-            initial={{ opacity: 0, y: 20, rotateY: -25 }}
-            animate={{ opacity: 1, y: 0, rotateY: 0 }}
-            transition={{ delay: 0.2 + i * 0.07 }}
+            className="pstat"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.15 + i * 0.06 }}
           >
-            <span className="stat-icon">
-              <Icon name={icon} size={20} />
+            <span className="pstat-icon">
+              <Icon name={icon} size={18} />
             </span>
-            <strong>{value ?? '–'}</strong>
-            <small>{label}</small>
+            <span className="pstat-text">
+              <strong>{value ?? '–'}</strong>
+              <small>{label}</small>
+            </span>
           </motion.div>
         ))}
       </section>
 
-      <section>
+      <section className="psection">
         <h2 className="section-title">
           <Icon name="infinity" size={20} /> Mis historias
+          {stories.length > 0 && <span className="title-count">{stories.length}</span>}
         </h2>
         {!albums ? (
           <Spinner />
@@ -289,13 +317,54 @@ export function Profile({
             Crea un álbum de pareja, familia o amigos y aquí verás el tiempo que llevan juntos.
           </p>
         ) : (
-          <div className="stories">
+          <div className="pstories">
             {stories.map((a, i) => (
               <StoryCard key={a.id} album={a} index={i} onOpen={() => onOpenAlbum(a.id)} />
             ))}
           </div>
         )}
       </section>
+
+      {photos.length >= 3 && (
+        <section className="psection">
+          <h2 className="section-title">
+            <Icon name="camera" size={20} /> Tus últimas fotos
+          </h2>
+          <div className="pphotos">
+            {photos.map((p, i) => (
+              <motion.button
+                type="button"
+                key={p.id}
+                className="pphoto glass"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ delay: 0.3 + i * 0.04 }}
+                whileHover={{ y: -4 }}
+                onClick={() => onOpenAlbum(p.album.id)}
+                title={p.album.name}
+              >
+                <ProfileThumb id={p.id} />
+              </motion.button>
+            ))}
+          </div>
+        </section>
+      )}
     </main>
+  )
+}
+
+function ProfileThumb({ id }: { id: string }) {
+  const url = useMediaUrl(id, 'thumb')
+  return url ? <img src={url} alt="" draggable={false} /> : <span className="pphoto-empty" />
+}
+
+function ProfileBanner({ ids }: { ids: string[] }) {
+  return (
+    <div className="phero-banner" aria-hidden="true">
+      {ids.map((id) => (
+        <ProfileThumb key={id} id={id} />
+      ))}
+      <span className="phero-banner-fade" />
+    </div>
   )
 }

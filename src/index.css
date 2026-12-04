@@ -8211,3 +8211,322 @@ a.chip:hover {
     gap: 0.5rem;
   }
 }
+.pstory-days {
+  display: block;
+}
+.pstory-days small {
+  display: block;
+}
+
+/* ═══════════ Contraste: legible en cualquier pantalla (sin perder el cristal) ═══════════ */
+:root {
+  --text: #2a1538;
+  --muted: rgba(42, 21, 56, 0.8);
+  --faint: rgba(42, 21, 56, 0.6);
+  --line: rgba(130, 90, 165, 0.34);
+  --text-soft: #5b4468;
+  --c-ink: #9c2a5c;
+  /* borde tintado: hace visible el contorno del cristal sobre fondos claros */
+  --edge: rgba(150, 105, 185, 0.3);
+  --edge-strong: rgba(140, 90, 180, 0.42);
+  --shadow: 0 24px 60px -24px rgba(120, 70, 155, 0.45), 0 2px 10px rgba(120, 70, 155, 0.12);
+}
+
+.glass {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 1px 0 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(255, 190, 220, 0.35),
+    0 0 0 1px var(--edge),
+    var(--shadow);
+}
+
+/* campos */
+.float-field,
+.field input,
+.field textarea,
+.field select,
+.pw-form input {
+  background: rgba(255, 255, 255, 0.62);
+  border-color: var(--edge-strong);
+  box-shadow: inset 0 1px 2px rgba(120, 70, 155, 0.08);
+}
+.float-field > .icon,
+.float-field > span,
+.field input::placeholder,
+.field textarea::placeholder,
+input::placeholder,
+textarea::placeholder {
+  color: rgba(42, 21, 56, 0.62);
+}
+.float-field input {
+  color: var(--text);
+}
+
+/* botones y chips de cristal */
+.btn-ghost,
+.btn-glass,
+.chip,
+.tabs,
+.segmented {
+  border-color: var(--edge-strong);
+}
+.btn-ghost,
+.btn-glass {
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--text);
+}
+.chip {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.7);
+}
+.tabs,
+.segmented {
+  background: rgba(255, 255, 255, 0.6);
+}
+.tabs button,
+.segmented button {
+  color: rgba(42, 21, 56, 0.78);
+}
+.btn-primary {
+  color: #2a0f24;
+  box-shadow:
+    0 12px 28px -10px var(--c-glow),
+    0 0 0 1px rgba(170, 80, 150, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.btn-text {
+  color: rgba(42, 21, 56, 0.78);
+}
+.icon-btn {
+  color: var(--text);
+}
+
+/* textos secundarios */
+.muted,
+.lead,
+.auth-lead {
+  color: var(--muted);
+}
+.auth-switch {
+  color: var(--muted);
+}
+
+/* píldoras y etiquetas de mis componentes nuevos */
+.home-stat,
+.hl-chip,
+.title-count,
+.phero-meta li,
+.pstory-chip,
+.role-select,
+.album-map-fit,
+.recent-label {
+  border-color: var(--edge);
+}
+.home-stat small,
+.pstat-text small,
+.phero-meta li,
+.hl-ring-label,
+.hl-ring-text small,
+.pstory-days small {
+  color: var(--text-soft);
+}
+
+/* ═══════════ Visor: nada se monta sobre nada ═══════════ */
+.viewer-info > *,
+.viewer-body > *,
+.moment > * {
+  flex-shrink: 0;
+}
+.viewer-body {
+  flex: 1 0 auto;
+  justify-content: flex-start;
+}
+.viewer-info {
+  gap: 0.75rem;
+  scrollbar-width: none;
+}
+.viewer-info::-webkit-scrollbar {
+  display: none;
+}
+.viewer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  position: static;
+}
+.viewer-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.viewer-note {
+  margin: 0;
+}
+.moment-place {
+  display: grid;
+}
+.moment-place .moment-item b {
+  overflow-wrap: anywhere;
+}
+.viewer-foot {
+  gap: 0.6rem;
+  flex-wrap: nowrap;
+}
+.viewer-author {
+  min-width: 0;
+  flex: 1;
+  font-size: 0.82rem;
+  line-height: 1.2;
+}
+.viewer-author small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.viewer-actions {
+  flex-shrink: 0;
+  align-items: center;
+}
+/* pantallas de laptop: todo más compacto para que quepa sin scroll */
+@media (min-width: 961px) and (max-height: 900px) {
+  .viewer-info {
+    padding: 1.1rem 1.2rem 0.8rem;
+    gap: 0.6rem;
+  }
+  .viewer-title {
+    font-size: clamp(1.4rem, 1.9vw, 1.8rem);
+  }
+  .viewer-body {
+    gap: 0.6rem;
+  }
+  .moment {
+    gap: 0.4rem;
+  }
+  .moment-item {
+    padding-block: 0.5rem;
+  }
+  .moment-map {
+    height: 110px;
+  }
+  .strip-item {
+    flex-basis: 54px;
+    height: 54px;
+  }
+  .viewer-foot {
+    padding-top: 0.6rem;
+  }
+}
+
+/* ═══════════ Ventanas (crear álbum / recuerdo): sin barra de scroll ═══════════ */
+.modal {
+  scrollbar-width: none;
+  max-height: calc(100dvh - 2rem);
+}
+.modal::-webkit-scrollbar {
+  display: none;
+}
+.modal-scrim {
+  scrollbar-width: none;
+}
+.wizard {
+  min-height: 0;
+  gap: 1.6rem;
+}
+.wizard-side {
+  padding: 1rem;
+}
+.wizard-main {
+  gap: 0.8rem;
+}
+.wizard-step {
+  gap: 0.8rem;
+}
+.wizard-step h2 {
+  font-size: 1.75rem;
+  margin-top: 0.2rem;
+}
+.kind-grid {
+  gap: 0.7rem;
+}
+.kind-card {
+  padding: 0.85rem 1rem 0.8rem;
+  gap: 0.2rem;
+}
+.kind-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  margin-bottom: 0.15rem;
+}
+.kind-card strong {
+  font-size: 1.35rem;
+}
+.wizard-foot {
+  padding-top: 0.8rem;
+}
+
+.editor {
+  gap: 1.4rem;
+  align-items: stretch;
+}
+.editor-fields {
+  gap: 0.7rem;
+}
+.editor-fields h2 {
+  font-size: 1.7rem;
+  margin: 0;
+}
+.editor .field {
+  gap: 0.3rem;
+}
+.editor .field input,
+.editor .field select {
+  padding: 0.6rem 0.9rem;
+}
+.editor .field textarea {
+  padding: 0.6rem 0.9rem;
+  min-height: 72px;
+  height: 72px;
+}
+.editor .dropzone {
+  min-height: 300px;
+  height: 100%;
+}
+
+@media (min-width: 761px) and (max-height: 900px) {
+  .modal {
+    padding: 1.4rem 1.6rem;
+  }
+  .preview-stage {
+    width: 160px;
+  }
+  .kind-card small {
+    font-size: 0.8rem;
+    line-height: 1.35;
+  }
+  .editor .dropzone {
+    min-height: 260px;
+  }
+}
+@media (max-width: 760px) {
+  .editor .dropzone {
+    min-height: 170px;
+    height: auto;
+  }
+  .editor .dropzone.has-preview {
+    min-height: 240px;
+  }
+}
+html,
+.modal-scrim,
+.modal,
+.viewer-scrim {
+  scrollbar-width: none;
+}
+.modal-scrim::-webkit-scrollbar,
+.viewer-scrim::-webkit-scrollbar {
+  display: none;
+}

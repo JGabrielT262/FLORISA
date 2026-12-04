@@ -126,114 +126,193 @@ function MonthHeader({ month, items }: { month: string; items: Memory[] }) {
   )
 }
 
-/* ───────── Carrusel slider ancho ───────── */
+/* ───────── Carrusel 3D (coverflow) ───────── */
 
 function Carousel({ memories, onOpen }: { memories: Memory[]; onOpen: (id: string) => void }) {
   const reduced = useReducedMotion()
   const n = memories.length
   const [active, setActive] = useState(0)
+  const [playing, setPlaying] = useState(!reduced)
   const drag = useRef<{ x: number; moved: boolean } | null>(null)
   const idle = useRef(performance.now())
+  const wheelAt = useRef(0)
 
   useEffect(() => setActive(0), [n])
 
   const go = useCallback(
     (dir: number) => {
       idle.current = performance.now()
-      setActive((i) => ((i + dir) % n + n) % n)
+      setActive((i) => (((i + dir) % n) + n) % n)
     },
     [n],
   )
 
   useEffect(() => {
-    if (reduced || n < 2) return
+    if (!playing || n < 2) return
     const id = window.setInterval(() => {
       if (drag.current) return
-      if (performance.now() - idle.current < 5600) return
-      go(1)
-    }, 1000)
+      if (performance.now() - idle.current < 4200) return
+      idle.current = performance.now()
+      setActive((i) => (i + 1) % n)
+    }, 500)
     return () => clearInterval(id)
-  }, [go, n, reduced])
+  }, [playing, n])
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest('input, textarea, [role=dialog]')) return
+      if (e.key === 'ArrowLeft') go(-1)
+      if (e.key === 'ArrowRight') go(1)
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [go])
 
   const current = memories[active]!
-  const prev = memories[((active - 1) % n + n) % n]!
-  const next = memories[(active + 1) % n]!
-  const prev2 = memories[((active - 2) % n + n) % n]!
-  const next2 = memories[(active + 2) % n]!
+  const ambient = useMediaUrl(current.id, 'thumb', current.has_thumb)
+  const reach = n >= 7 ? 3 : Math.floor((n - 1) / 2) + (n % 2 === 0 && n > 1 ? 1 : 0)
 
   return (
-    <div
-      className="carousel"
-      onPointerDown={(e) => {
-        drag.current = { x: e.clientX, moved: false }
-        idle.current = performance.now()
-      }}
-      onPointerMove={(e) => {
-        if (!drag.current) return
-        if (Math.abs(e.clientX - drag.current.x) > 8) drag.current.moved = true
-      }}
-      onPointerUp={(e) => {
-        if (!drag.current) return
-        const dx = e.clientX - drag.current.x
-        if (drag.current.moved && Math.abs(dx) > 26) go(dx < 0 ? 1 : -1)
-        drag.current = null
-      }}
-      onPointerCancel={() => {
-        drag.current = null
-      }}
-      onWheel={(e) => {
-        if (Math.abs(e.deltaY) < 8 && Math.abs(e.deltaX) < 8) return
-        go(Math.sign(e.deltaY || e.deltaX) > 0 ? 1 : -1)
-      }}
-    >
-      <div className="carousel-stage">
-        {n > 4 && (
-          <>
-            <button type="button" className="ccard ghost left" onClick={() => go(-1)}>
-              <CarouselMedia memory={prev2} />
-            </button>
-            <button type="button" className="ccard ghost right" onClick={() => go(1)}>
-              <CarouselMedia memory={next2} />
-            </button>
-          </>
-        )}
-        {n > 1 && (
-          <>
-            <button type="button" className="ccard side left" onClick={() => go(-1)}>
-              <CarouselMedia memory={prev} />
-            </button>
-            <button type="button" className="ccard side right" onClick={() => go(1)}>
-              <CarouselMedia memory={next} />
-            </button>
-          </>
-        )}
-        <button type="button" className="ccard main" onClick={() => onOpen(current.id)}>
-          <CarouselMedia memory={current} />
-          <span className="ccard-caption">
-            <strong>{current.title || 'Un momento nuestro'}</strong>
+    <section className="cflow">
+      <div
+        className="cflow-stage"
+        onPointerDown={(e) => {
+          drag.current = { x: e.clientX, moved: false }
+          idle.current = performance.now()
+        }}
+        onPointerMove={(e) => {
+          if (drag.current && Math.abs(e.clientX - drag.current.x) > 8) drag.current.moved = true
+        }}
+        onPointerUp={(e) => {
+          if (!drag.current) return
+          const dx = e.clientX - drag.current.x
+          if (drag.current.moved && Math.abs(dx) > 30) go(dx < 0 ? 1 : -1)
+          drag.current = null
+        }}
+        onPointerCancel={() => (drag.current = null)}
+        onWheel={(e) => {
+          const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0
+          if (Math.abs(d) < 10 || performance.now() - wheelAt.current < 320) return
+          wheelAt.current = performance.now()
+          go(d > 0 ? 1 : -1)
+        }}
+      >
+        {ambient && <img className="cflow-ambient" src={ambient} alt="" aria-hidden="true" />}
+        <div className="cflow-ring">
+          {memories.map((m, i) => {
+            // distancia circular más corta a la foto activa
+            let d = i - active
+            if (d > n / 2) d -= n
+            if (d < -n / 2) d += n
+            if (Math.abs(d) > reach + 1) return null
+            const abs = Math.abs(d)
+            const hidden = abs > reach
+            return (
+              <button
+                key={m.id}
+                type="button"
+                className={`cflow-card ${d === 0 ? 'is-active' : ''}${hidden ? ' is-off' : ''}`}
+                tabIndex={hidden ? -1 : undefined}
+                aria-hidden={hidden || undefined}
+                style={
+                  {
+                    '--d': d,
+                    '--abs': abs,
+                    zIndex: 20 - abs,
+                  } as React.CSSProperties
+                }
+                onClick={() => {
+                  if (drag.current?.moved) return
+                  if (d === 0) onOpen(m.id)
+                  else go(d)
+                }}
+                aria-label={d === 0 ? `Abrir ${m.title || 'recuerdo'}` : `Ir a ${m.title || 'recuerdo'}`}
+              >
+                <span className="cflow-face">
+                  <CarouselMedia memory={m} />
+                  {d === 0 && (
+                    <span className="cflow-open">
+                      <Icon name="eye" size={15} /> Abrir
+                    </span>
+                  )}
+                </span>
+                <CarouselReflection memory={m} />
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="cflow-info glass">
+        <div className="cflow-text">
+          <span className="cflow-count">
+            {active + 1} / {n}
           </span>
-        </button>
+          <motion.div
+            key={current.id}
+            className="cflow-text-body"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3 }}
+          >
+            <h3>{current.title || 'Un momento nuestro'}</h3>
+            <p className="cflow-meta">
+              <span>
+                <Icon name="calendar" size={13} /> {formatDate(current.date)}
+              </span>
+              {current.location && (
+                <span>
+                  <Icon name="pin" size={13} /> {current.location}
+                </span>
+              )}
+              {current.music_title && (
+                <span>
+                  <Icon name="music" size={13} /> {current.music_title}
+                </span>
+              )}
+            </p>
+            {current.note && <p className="cflow-note">{current.note}</p>}
+          </motion.div>
+        </div>
+        <div className="cflow-controls">
+          <button type="button" className="icon-btn glass" onClick={() => go(-1)} aria-label="Anterior">
+            <Icon name="back" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn glass"
+            onClick={() => setPlaying((v) => !v)}
+            aria-label={playing ? 'Pausar' : 'Reproducir'}
+            title={playing ? 'Pausar' : 'Pasar solas'}
+          >
+            <Icon name={playing ? 'pause' : 'play'} />
+          </button>
+          <button type="button" className="icon-btn glass" onClick={() => go(1)} aria-label="Siguiente">
+            <Icon name="next" />
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => onOpen(current.id)}>
+            <Icon name="eye" size={17} /> Abrir recuerdo
+          </button>
+        </div>
+        <div className="cflow-progress" aria-hidden="true">
+          {memories.map((m, i) => (
+            <button
+              key={m.id}
+              type="button"
+              tabIndex={-1}
+              className={i === active ? 'on' : ''}
+              onClick={() => go(i - active)}
+            />
+          ))}
+        </div>
       </div>
-      <p className="carousel-meta">
-        <strong>{current.title || 'Un momento nuestro'}</strong>
-        <span>
-          {formatDate(current.date)}
-          {current.location ? ` · ${current.location}` : ''}
-        </span>
-      </p>
-      <div className="carousel-controls">
-        <button type="button" className="icon-btn glass" onClick={() => go(-1)} aria-label="Anterior">
-          <Icon name="back" />
-        </button>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpen(current.id)}>
-          Abrir recuerdo
-        </button>
-        <button type="button" className="icon-btn glass" onClick={() => go(1)} aria-label="Siguiente">
-          <Icon name="next" />
-        </button>
-      </div>
-    </div>
+    </section>
   )
+}
+
+function CarouselReflection({ memory }: { memory: Memory }) {
+  const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
+  return <span className="cflow-reflect" aria-hidden="true">{url && <img src={url} alt="" draggable={false} />}</span>
 }
 
 function CarouselMedia({ memory }: { memory: Memory }) {
@@ -242,7 +321,7 @@ function CarouselMedia({ memory }: { memory: Memory }) {
     <>
       {url ? <img src={url} alt="" draggable={false} /> : <span className="thumb-empty" />}
       {memory.has_video && (
-        <span className="badge glass ccard-badge">
+        <span className="badge ccard-badge">
           <Icon name="play" size={12} />
         </span>
       )}
@@ -615,7 +694,7 @@ export function AlbumView({
                   role="menu"
                 >
                   <button type="button" onClick={() => (setPeople(true), setMenu(false))}>
-                    <Icon name="users" size={16} /> Personas
+                    <Icon name="users" size={16} /> {isOwner ? 'Personas y permisos' : 'Personas'}
                   </button>
                   {isOwner && (
                     <>
@@ -706,6 +785,7 @@ export function AlbumView({
         <Timeline memories={chrono} startDate={album.start_date} onOpen={setOpenId} />
       )}
 
+      {(view === 'gallery' || view === 'timeline') && memories.length > 0 && (
       <motion.button
         type="button"
         className="fab"
@@ -719,6 +799,7 @@ export function AlbumView({
         <Icon name="plus" size={22} />
         <span>Añadir recuerdo</span>
       </motion.button>
+      )}
 
       <MemoryViewer
         memory={open}

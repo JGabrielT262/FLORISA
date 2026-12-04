@@ -646,7 +646,8 @@ app.get('/api/albums/:id', auth, async (req: AuthedRequest, res) => {
   )
   const membersQ = pool.query(
     `SELECT u.id, u.name, m.role, m.joined_at, (u.avatar IS NOT NULL) AS has_avatar,
-            COALESCE(octet_length(u.avatar), 0) AS avatar_v
+            COALESCE(octet_length(u.avatar), 0) AS avatar_v,
+            (SELECT COUNT(*)::int FROM memories x WHERE x.album_id = m.album_id AND x.created_by = u.id) AS memory_count
      FROM album_members m JOIN users u ON u.id = m.user_id
      WHERE m.album_id = $1
      ORDER BY (m.role = 'owner') DESC, m.joined_at ASC`,
@@ -858,6 +859,22 @@ app.delete('/api/albums/:id/members/:userId', auth, async (req: AuthedRequest, r
     albumId,
     target,
   ])
+  forgetRoles()
+  res.status(204).end()
+})
+
+app.patch('/api/albums/:id/members/:userId', auth, async (req: AuthedRequest, res) => {
+  const albumId = str(req.params.id, 40)
+  const target = str(req.params.userId, 40)
+  const role = str(req.body.role, 20)
+  if (!['partner', 'family', 'friend'].includes(role)) throw new HttpError(400, 'Rol no válido')
+  if ((await requireMember(req.userId!, albumId)) !== 'owner')
+    throw new HttpError(403, 'Solo quien creó el álbum puede cambiar roles')
+  const { rowCount } = await pool.query(
+    `UPDATE album_members SET role = $3 WHERE album_id = $1 AND user_id = $2 AND role <> 'owner'`,
+    [albumId, target, role],
+  )
+  if (!rowCount) throw new HttpError(404, 'Esa persona no está en el álbum')
   forgetRoles()
   res.status(204).end()
 })

@@ -125,6 +125,9 @@ export const regenerateInvite = (id: string) =>
 export const removeMember = (albumId: string, userId: string | 'me') =>
   request<void>(`/albums/${albumId}/members/${userId}`, json('DELETE'))
 
+export const setMemberRole = (albumId: string, userId: string, role: 'partner' | 'family' | 'friend') =>
+  request<void>(`/albums/${albumId}/members/${userId}`, json('PATCH', { role }))
+
 /* Recuerdos */
 
 export const listMemories = (albumId: string) => request<Memory[]>(`/albums/${albumId}/memories`)

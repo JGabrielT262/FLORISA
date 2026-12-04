@@ -61,6 +61,7 @@ export type AlbumMember = {
   joined_at: string
   has_avatar: boolean
   avatar_v: number
+  memory_count?: number
 }
 
 export type AlbumSummary = {

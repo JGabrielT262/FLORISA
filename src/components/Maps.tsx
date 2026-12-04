@@ -517,12 +517,7 @@ export function AlbumMap({ memories, onOpen }: { memories: Memory[]; onOpen: (id
       if (m.has_thumb)
         void blobUrl(mediaPath(m.id, 'thumb')).then((url) => alive && url && marker.setIcon(photoIcon(url)))
     }
-    if (placed.length === 1) map.setView([placed[0]!.lat!, placed[0]!.lng!], 14)
-    else if (placed.length > 1)
-      map.fitBounds(L.latLngBounds(placed.map((m) => [m.lat!, m.lng!] as [number, number])), {
-        padding: [70, 70],
-        maxZoom: 15,
-      })
+    fitAll()
     return () => {
       alive = false
       layer.remove()
@@ -530,19 +525,32 @@ export function AlbumMap({ memories, onOpen }: { memories: Memory[]; onOpen: (id
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, placed.map((m) => `${m.id}:${m.lat}:${m.lng}`).join('|')])
 
-  const missing = memories.length - placed.length
+  function fitAll() {
+    if (!map) return
+    if (placed.length === 1) map.setView([placed[0]!.lat!, placed[0]!.lng!], 14)
+    else if (placed.length > 1)
+      map.fitBounds(L.latLngBounds(placed.map((m) => [m.lat!, m.lng!] as [number, number])), {
+        padding: [80, 80],
+        maxZoom: 15,
+      })
+  }
+
   return (
     <section className="album-map">
-      <div className="album-map-head">
-        <p className="muted">
-          {placed.length
-            ? `${placed.length} ${placed.length === 1 ? 'recuerdo' : 'recuerdos'} en el mapa`
-            : 'Aún no hay recuerdos con ubicación.'}
-          {missing > 0 && ` · ${missing} sin ubicación (edítalos para agregarla)`}
-        </p>
-      </div>
-      <div className="album-map-frame glass">
+      <div className="album-map-frame">
         <div ref={ref} className="fl-map" />
+        <span className="album-map-vignette" aria-hidden />
+        {placed.length > 1 && (
+          <button type="button" className="album-map-fit" onClick={fitAll} title="Ver todos los lugares">
+            <Icon name="pin" size={16} /> Ver todos
+          </button>
+        )}
+        {placed.length === 0 && (
+          <div className="album-map-empty glass">
+            <Icon name="pin" size={22} />
+            <span>Agrega un lugar a tus recuerdos para verlos aquí</span>
+          </div>
+        )}
       </div>
     </section>
   )

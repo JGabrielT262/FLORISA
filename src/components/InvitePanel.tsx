@@ -1,8 +1,11 @@
 import { useState } from 'react'
-import { regenerateInvite, removeMember } from '../api'
-import { avatarPath, colorVars, inviteLink, ROLE_LABEL } from '../lib'
+import { regenerateInvite, removeMember, setMemberRole } from '../api'
+import { avatarPath, colorVars, formatDate, inviteLink, ROLE_LABEL } from '../lib'
 import type { AlbumDetail } from '../types'
 import { Avatar, Icon, Modal, useToast } from './ui'
+
+type EditableRole = 'partner' | 'family' | 'friend'
+const EDITABLE_ROLES: EditableRole[] = ['partner', 'family', 'friend']
 
 export function InvitePanel({
   open,
@@ -21,6 +24,8 @@ export function InvitePanel({
 }) {
   const toast = useToast()
   const [copied, setCopied] = useState(false)
+  const [confirmKick, setConfirmKick] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
   const isOwner = album.role === 'owner'
   const link = album.invite_code ? inviteLink(album.invite_code) : ''
   const message = `Te invito a nuestro álbum “${album.name}” en Florisa 💫 ${link}`
@@ -59,10 +64,30 @@ export function InvitePanel({
   }
 
   async function kick(userId: string, name: string) {
-    if (!confirm(`¿Quitar a ${name} de este álbum? Ya no podrá verlo.`)) return
-    await removeMember(album.id, userId)
-    toast(`${name} ya no está en el álbum`)
-    onChanged()
+    setBusy(userId)
+    try {
+      await removeMember(album.id, userId)
+      toast(`${name} ya no está en el álbum`)
+      setConfirmKick(null)
+      onChanged()
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'No se pudo quitar')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function changeRole(userId: string, name: string, role: EditableRole) {
+    setBusy(userId)
+    try {
+      await setMemberRole(album.id, userId, role)
+      toast(`${name} ahora es ${ROLE_LABEL[role]}`)
+      onChanged()
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'No se pudo cambiar el rol')
+    } finally {
+      setBusy(null)
+    }
   }
 
   async function leave() {
@@ -121,24 +146,65 @@ export function InvitePanel({
           {album.members.length} {album.members.length === 1 ? 'persona' : 'personas'}
         </h3>
         <ul className="members">
-          {album.members.map((m) => (
-            <li key={m.id} className="member glass">
-              <Avatar name={m.name} src={avatarPath(m)} />
-              <span className="member-name">
-                {m.name}
-                {m.id === meId && <small className="muted"> (tú)</small>}
-              </span>
-              <span className="role-tag" style={colorVars(album.color)}>
-                {ROLE_LABEL[m.role]}
-              </span>
-              {isOwner && m.role !== 'owner' && (
-                <button type="button" className="icon-btn danger" onClick={() => kick(m.id, m.name)} title="Quitar">
-                  <Icon name="close" size={16} />
-                </button>
-              )}
-            </li>
-          ))}
+          {album.members.map((m) => {
+            const editable = isOwner && m.role !== 'owner'
+            const sure = confirmKick === m.id
+            return (
+              <li key={m.id} className={`member glass${sure ? ' member-confirm' : ''}`}>
+                <Avatar name={m.name} src={avatarPath(m)} />
+                <span className="member-name">
+                  <strong>
+                    {m.name}
+                    {m.id === meId && <small className="muted"> (tú)</small>}
+                  </strong>
+                  <small className="muted">
+                    {m.role === 'owner' ? 'Creó el álbum' : `Desde ${formatDate(m.joined_at, { month: 'short' })}`}
+                    {m.memory_count !== undefined &&
+                      ` · ${m.memory_count} ${m.memory_count === 1 ? 'recuerdo' : 'recuerdos'}`}
+                  </small>
+                </span>
+                {sure ? (
+                  <span className="member-actions">
+                    <span className="member-ask">¿Quitar?</span>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirmKick(null)}>
+                      No
+                    </button>
+                    <button type="button" className="btn btn-sm btn-danger" disabled={busy === m.id} onClick={() => kick(m.id, m.name)}>
+                      Sí, quitar
+                    </button>
+                  </span>
+                ) : editable ? (
+                  <span className="member-actions">
+                    <select
+                      className="role-select"
+                      style={colorVars(album.color)}
+                      value={m.role}
+                      disabled={busy === m.id}
+                      onChange={(e) => changeRole(m.id, m.name, e.target.value as EditableRole)}
+                      aria-label={`Rol de ${m.name}`}
+                    >
+                      {EDITABLE_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABEL[r]}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" className="icon-btn danger" onClick={() => setConfirmKick(m.id)} title={`Quitar a ${m.name}`}>
+                      <Icon name="trash" size={16} />
+                    </button>
+                  </span>
+                ) : (
+                  <span className="role-tag" style={colorVars(album.color)}>
+                    {ROLE_LABEL[m.role]}
+                  </span>
+                )}
+              </li>
+            )
+          })}
         </ul>
+        {isOwner && album.members.length === 1 && (
+          <p className="muted small-note">Aún no compartiste este álbum. Envía el enlace de arriba a quien quieras.</p>
+        )}
 
         {!isOwner && (
           <button type="button" className="btn btn-ghost danger" onClick={leave}>

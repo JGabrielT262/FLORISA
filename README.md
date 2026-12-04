@@ -1,24 +1,23 @@
 # Florisa
 
-Universo de recuerdos con efecto glass. Cada usuario crea álbumes y comparte cada uno con un enlace de invitación propio; quien entra por ese enlace solo ve ese álbum.
+Universo de recuerdos con efecto glass. Cada persona crea álbumes y los comparte con un enlace de invitación propio; quien entra por ese enlace solo ve ese álbum.
 
-## Ejecutar
+## Qué es
 
-```
-npm install
-npm run dev        # API (puerto 3001) + web (Vite, 5173)
-```
+Florisa es un álbum compartido entre pareja o familia: un “universo” donde cada recuerdo vive como una estrella (foto o video corto), con fecha, lugar y, si quieren, una canción. No es un feed público: es un espacio privado por álbum, con dueño e invitados.
 
-`.env` necesita `DATABASE_URL` (Postgres) y `JWT_SECRET`. Al arrancar, la API actualiza el esquema sola (solo agrega columnas, no borra datos).
+## Cómo funciona
 
-Producción: `npm run build` y luego `npm start`. La API sirve también la carpeta `dist`.
+1. Te registras o inicias sesión.
+2. Creas uno o más álbumes (pareja, familia, etc.), con color, descripción y portada.
+3. Generas un enlace de invitación por álbum y lo compartes. Quien lo abre se une solo a ese álbum.
+4. Tú y tus invitados suben recuerdos (foto o video, título, detalle, fecha, ubicación, música opcional).
+5. Los ven en galería, carrusel 3D o línea del tiempo. El dueño gestiona invitados; cada quien edita solo lo que subió.
 
 ## Qué hay
 
-- **Login / registro**: fondo 3D animado (aurora + figuras de cristal) con React Three Fiber.
+- **Login / registro**: fondo 3D animado (aurora + figuras de cristal).
 - **Álbumes**: libros 3D que se abren al pasar el cursor; color, descripción y portada elegibles.
 - **Recuerdos**: foto o video corto (hasta 90 s / 60 MB), título, descripción, fecha, ubicación (enlace a Google Maps) y canción opcional.
 - **Vistas**: galería, carrusel 3D e historia (línea del tiempo).
-- **Invitaciones**: `/?invite=CODIGO`. El dueño puede copiar o compartir el enlace, generar uno nuevo y quitar personas. Los invitados pueden subir recuerdos y editar solo los suyos.
-
-`_respaldo_v1/` guarda la versión anterior del código.
+- **Invitaciones**: enlace `/?invite=CODIGO` por álbum; copiar, regenerar o quitar personas.

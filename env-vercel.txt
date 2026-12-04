@@ -1,0 +1,8 @@
+# Vercel → Settings → Environment Variables (Production + Preview)
+# NO uses prefijo VITE_ (serían públicas en el navegador).
+
+# Copia el valor de DATABASE_PUBLIC_URL desde Railway → Postgres → Variables
+DATABASE_URL=
+
+# El mismo JWT_SECRET de tu .env local
+JWT_SECRET=

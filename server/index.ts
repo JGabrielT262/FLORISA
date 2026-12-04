@@ -14,19 +14,22 @@ const PORT = Number(process.env.PORT || 3001)
 const JWT_SECRET = process.env.JWT_SECRET
 const DATABASE_URL = process.env.DATABASE_URL
 
+const onVercel = Boolean(process.env.VERCEL)
+
 if (!DATABASE_URL || !JWT_SECRET) {
   console.error('Missing DATABASE_URL or JWT_SECRET in .env')
-  process.exit(1)
+  if (!onVercel) process.exit(1)
 }
 
 const pool = new Pool({
   connectionString: DATABASE_URL,
-  ssl: DATABASE_URL.includes('localhost') ? undefined : { rejectUnauthorized: false },
+  ssl: DATABASE_URL?.includes('localhost') ? undefined : { rejectUnauthorized: false },
   // La base está lejos (cada viaje ~180 ms y abrir conexión ~1,3 s):
   // se mantienen abiertas en vez de cerrarlas a los 10 s
-  max: 16,
-  idleTimeoutMillis: 0,
-  keepAlive: true,
+  // shortcut: en Vercel pocas conexiones (serverless), subir max si sale de Hobby
+  max: onVercel ? 2 : 16,
+  idleTimeoutMillis: onVercel ? 10_000 : 0,
+  keepAlive: !onVercel,
   connectionTimeoutMillis: 20_000,
 })
 pool.on('error', (err) => console.warn('Conexión a la base reiniciada:', err.message))
@@ -35,7 +38,7 @@ pool.on('error', (err) => console.warn('Conexión a la base reiniciada:', err.me
 function warmPool(n = 6) {
   return Promise.all(Array.from({ length: n }, () => pool.query('SELECT 1').catch(() => null)))
 }
-setInterval(() => void warmPool(3), 4 * 60_000).unref()
+if (!onVercel) setInterval(() => void warmPool(3), 4 * 60_000).unref()
 
 /* ───────── Cachés en memoria (evitan viajes a la base) ───────── */
 
@@ -1149,7 +1152,12 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 })
 
 await migrate()
-app.listen(PORT, () => {
-  console.log(`Florisa API on http://localhost:${PORT}`)
-  void warmUp().catch((err) => console.warn('No se pudo precargar la caché:', err))
-})
+
+export default app
+
+if (!onVercel) {
+  app.listen(PORT, () => {
+    console.log(`Florisa API on http://localhost:${PORT}`)
+    void warmUp().catch((err) => console.warn('No se pudo precargar la caché:', err))
+  })
+}

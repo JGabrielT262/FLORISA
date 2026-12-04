@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { acceptInvite, getToken, listAlbums, me, peekInvite, setToken } from './api'
 import { Background } from './Background'
 import { AlbumsHome } from './components/AlbumsHome'
@@ -136,6 +136,14 @@ function Shell() {
   const onActiveMonth = useCallback((m: string | null) => {
     setActiveMonth((prev) => (prev === m ? prev : m))
   }, [])
+  const changeAlbumView = useCallback((v: AlbumViewMode) => {
+    setAlbumView((prev) => {
+      if (prev === v) return prev
+      // Evita desalineaciones visuales del selector al cambiar con scroll profundo.
+      window.scrollTo({ top: 0, behavior: 'auto' })
+      return v
+    })
+  }, [])
 
   const navigate = useCallback((r: Route) => {
     const path = r.name === 'album' ? `/album/${r.id}` : r.name === 'profile' ? '/perfil' : '/'
@@ -215,6 +223,14 @@ function Shell() {
   const activeTint = route.name === 'album' ? tint : null
   const bgColors: [string, string] = activeTint ? [COLORS[activeTint].a, COLORS[activeTint].b] : ['#ffb3cf', '#bcaeff']
   const onColor = useCallback((c: AlbumColor) => setTint(c), [])
+  const albumTabs = [
+    ...ALBUM_VIEWS,
+    ...(albumChrome?.kind === 'family' ? ([['tree', 'tree', 'Árbol']] as const) : []),
+  ] as const
+  const tabIndex = Math.max(
+    0,
+    albumTabs.findIndex(([v]) => v === albumView),
+  )
 
   let screen: ReactNode
   let key = 'boot'
@@ -311,20 +327,23 @@ function Shell() {
           </button>
           {albumChrome?.show && (
             <div className="topbar-views">
-              <div className="segmented">
-                {(
-                  [
-                    ...ALBUM_VIEWS,
-                    ...(albumChrome.kind === 'family' ? ([['tree', 'tree', 'Árbol']] as const) : []),
-                  ] as const
-                ).map(([v, icon, label]) => (
+              <div
+                className="segmented topbar-segmented"
+                style={
+                  {
+                    ['--tab-count' as string]: String(albumTabs.length),
+                    ['--tab-index' as string]: String(tabIndex),
+                  } as CSSProperties
+                }
+              >
+                <span className="topbar-tab-indicator" aria-hidden="true" />
+                {albumTabs.map(([v, icon, label]) => (
                   <button
                     key={v}
                     type="button"
                     className={albumView === v ? 'active' : ''}
-                    onClick={() => setAlbumView(v)}
+                    onClick={() => changeAlbumView(v)}
                   >
-                    {albumView === v && <motion.span layoutId="topbar-seg-pill" className="tab-pill" />}
                     <span>
                       <Icon name={icon} size={16} /> <span className="hide-sm">{label}</span>
                     </span>

@@ -9684,3 +9684,61 @@ html,
   background: color-mix(in srgb, var(--c-a) 30%, transparent);
   pointer-events: none;
 }
+
+/* Lápiz fuera de la capa 3D: siempre recibe el clic (antes la tarjeta inclinada lo tapaba) */
+.mcard-slot {
+  position: relative;
+}
+.mcard-slot > .mcard-edit {
+  z-index: 6;
+}
+.mcard-slot:hover > .mcard-edit {
+  opacity: 1;
+  transform: scale(1);
+}
+.mcard-slot:has(> .mcard-edit) .mcard-badges {
+  right: 44px;
+}
+
+/* ───────── Editor de recuerdo: todo cabe en la ventana ───────── */
+.editor-fields {
+  gap: 0.55rem;
+}
+.editor-fields h2 {
+  padding-right: 2.6rem;
+}
+/* con canción, la descripción ocupa menos alto */
+.editor:has(.trimmer) .field textarea {
+  height: 56px;
+  min-height: 56px;
+}
+.editor .trimmer {
+  padding: 0.5rem 0.7rem 0.5rem;
+  row-gap: 0.3rem;
+}
+.editor .trimmer-play {
+  width: 40px;
+  height: 40px;
+  margin-top: 12px;
+}
+.editor .trimmer-track {
+  height: 46px;
+  margin-top: 12px;
+}
+.editor .trimmer-mini {
+  height: 18px;
+}
+.editor .trimmer-hint {
+  margin: 0;
+  font-size: 0.7rem;
+}
+/* los botones Cancelar / Guardar siempre a la vista, abajo de la ventana */
+.editor .row-end {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 0 -0.4rem;
+  padding: 0.55rem 0.4rem 0.1rem;
+  background: linear-gradient(to bottom, rgba(255, 248, 252, 0), rgba(255, 248, 252, 0.94) 38%);
+  border-radius: 0 0 18px 18px;
+}

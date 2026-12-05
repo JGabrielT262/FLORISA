@@ -94,21 +94,21 @@ function MemoryCard({
             )}
           </span>
         </button>
-        {onEdit && (
-          <button
-            type="button"
-            className="mcard-edit"
-            title="Editar recuerdo"
-            aria-label={`Editar ${memory.title || 'recuerdo'}`}
-            onClick={(e) => {
-              e.stopPropagation()
-              onEdit()
-            }}
-          >
-            <Icon name="edit" size={15} />
-          </button>
-        )}
       </Tilt>
+      {onEdit && (
+        <button
+          type="button"
+          className="mcard-edit"
+          title="Editar recuerdo"
+          aria-label={`Editar ${memory.title || 'recuerdo'}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            onEdit()
+          }}
+        >
+          <Icon name="edit" size={15} />
+        </button>
+      )}
     </motion.div>
   )
 }

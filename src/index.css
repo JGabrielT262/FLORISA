@@ -8808,3 +8808,879 @@ html,
   translate: none;
   flex-shrink: 0;
 }
+
+/* ───────── Editor de audio v2 ───────── */
+.trimmer {
+  align-items: start;
+  padding: 0.7rem 0.8rem 0.6rem;
+}
+.trimmer-play {
+  margin-top: 0.5rem;
+  width: 44px;
+  height: 44px;
+}
+.trimmer-track {
+  height: 58px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(140, 90, 180, 0.18);
+}
+.trimmer-bars {
+  inset: 6px 4px;
+}
+.trimmer-head {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--c-ink, #9c2a5c), 0 0 8px rgba(156, 42, 92, 0.5);
+  pointer-events: none;
+}
+.trimmer-info {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+}
+.trimmer-range {
+  font-size: 0.86rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.trimmer-nudge {
+  flex-shrink: 0;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--c-ink, #9c2a5c);
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid var(--edge-strong, rgba(140, 90, 180, 0.42));
+}
+.trimmer-nudge:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.trimmer-hint {
+  font-size: 0.72rem;
+  line-height: 1.3;
+}
+
+/* ───────── Carrusel: Sorpréndeme ───────── */
+.cflow-surprise {
+  color: var(--c-ink, #9c2a5c);
+}
+.cflow-surprise:hover .icon {
+  animation: surpriseSpin 0.8s ease;
+}
+.cflow.is-surprise .cflow-ring {
+  animation: cflowSurprise 0.95s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cflow.is-surprise .cflow-card.is-active .cflow-face {
+  animation: cflowGlow 1.1s ease-out;
+}
+.cflow-burst {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  z-index: 40;
+  pointer-events: none;
+}
+.cflow-burst span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 1.25rem;
+  color: #fff;
+  text-shadow: 0 0 10px var(--c-a), 0 0 22px var(--c-b);
+  opacity: 0;
+  animation: burstOut 1s cubic-bezier(0.15, 0.7, 0.3, 1) forwards;
+}
+@keyframes burstOut {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateX(0) scale(0.3);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateX(var(--r)) scale(1.1);
+  }
+}
+@keyframes cflowSurprise {
+  0% {
+    transform: scale(1);
+    filter: blur(0);
+  }
+  35% {
+    transform: scale(0.9) rotateY(8deg);
+    filter: blur(3px) brightness(1.15);
+  }
+  100% {
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+@keyframes cflowGlow {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-a) 70%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 14px color-mix(in srgb, var(--c-a) 0%, transparent), 0 0 60px var(--c-b);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+@keyframes surpriseSpin {
+  to {
+    transform: rotate(180deg) scale(1.15);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cflow.is-surprise .cflow-ring,
+  .cflow.is-surprise .cflow-card.is-active .cflow-face {
+    animation: none;
+  }
+}
+
+/* ───────── Íconos ilustrados de las pestañas ───────── */
+.topbar-segmented button > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.tab-icon {
+  flex-shrink: 0;
+  overflow: visible;
+  color: color-mix(in srgb, var(--c-ink, #9c2a5c) 75%, #3a2050);
+  filter: drop-shadow(0 2px 3px color-mix(in srgb, var(--c-b, #b78cff) 35%, transparent));
+  transition: transform 0.35s cubic-bezier(0.3, 1.5, 0.5, 1), filter 0.3s;
+}
+.tab-icon * {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.4s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.3s;
+}
+.topbar-segmented button:hover .tab-icon {
+  transform: translateY(-1px) scale(1.1);
+}
+.topbar-segmented button.active .tab-icon {
+  color: #fff;
+  transform: scale(1.12);
+  filter: drop-shadow(0 3px 6px rgba(90, 20, 80, 0.35));
+}
+/* pequeños movimientos de cada dibujo */
+.topbar-segmented button:hover .ti-gallery .ti-back,
+.topbar-segmented button.active .ti-gallery .ti-back {
+  transform: rotate(-8deg) translateX(-1px);
+}
+.topbar-segmented button:hover .ti-gallery .ti-front,
+.topbar-segmented button.active .ti-gallery .ti-front {
+  transform: rotate(4deg);
+}
+.topbar-segmented button:hover .ti-carousel .ti-side.l,
+.topbar-segmented button.active .ti-carousel .ti-side.l {
+  transform: translateX(-1px) scaleY(0.92);
+}
+.topbar-segmented button:hover .ti-carousel .ti-side.r,
+.topbar-segmented button.active .ti-carousel .ti-side.r {
+  transform: translateX(1px) scaleY(0.92);
+}
+.topbar-segmented button:hover .ti-pop,
+.topbar-segmented button.active .ti-pop,
+.topbar-segmented button:hover .ti-carousel .ti-front,
+.topbar-segmented button.active .ti-carousel .ti-front {
+  transform: translateY(-1.2px) scale(1.06);
+}
+.topbar-segmented button.active .ti-heart {
+  animation: tiBeat 1.6s ease-in-out infinite;
+}
+.topbar-segmented button.active .ti-path {
+  animation: tiDash 1.4s linear infinite;
+}
+@keyframes tiBeat {
+  0%,
+  60%,
+  100% {
+    transform: scale(1);
+  }
+  15% {
+    transform: scale(1.3);
+  }
+  30% {
+    transform: scale(1.05);
+  }
+  45% {
+    transform: scale(1.2);
+  }
+}
+@keyframes tiDash {
+  to {
+    stroke-dashoffset: -10.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-icon,
+  .tab-icon * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+/* pestañas iguales y nunca más angostas que su contenido */
+.topbar .segmented.topbar-segmented {
+  grid-template-columns: repeat(var(--tab-count, 4), 1fr);
+  flex-shrink: 0;
+}
+.topbar .segmented.topbar-segmented button {
+  padding: 0 0.75rem;
+}
+@media (max-width: 1280px) {
+  .topbar-album .topbar-user > span.hide-sm {
+    display: none;
+  }
+  .topbar .segmented.topbar-segmented button {
+    padding: 0 0.55rem;
+  }
+}
+@media (max-width: 1000px) {
+  .topbar .segmented.topbar-segmented {
+    grid-template-columns: repeat(var(--tab-count, 4), minmax(0, 1fr));
+    flex-shrink: 1;
+  }
+}
+
+/* ───────── Permisos por persona ───────── */
+.member {
+  flex-wrap: wrap;
+}
+.member-perms {
+  color: var(--c-ink, #9c2a5c) !important;
+  font-weight: 600;
+  font-size: 0.74rem !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perm-btn.on {
+  color: #fff;
+  background: linear-gradient(135deg, var(--c-a), var(--c-b));
+}
+.member-perm-editor {
+  flex: 1 0 100%;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--edge-strong, rgba(140, 90, 180, 0.42));
+  animation: permIn 0.25s ease;
+}
+@keyframes permIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.perm-box {
+  padding: 0.6rem 0.8rem;
+  border-radius: 16px !important;
+}
+.perm-box summary {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+  list-style: none;
+}
+.perm-box summary::-webkit-details-marker {
+  display: none;
+}
+.perm-box summary > span {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  font-size: 0.86rem;
+}
+.perm-box summary small {
+  font-size: 0.75rem;
+  color: var(--c-ink, #9c2a5c);
+  font-weight: 600;
+}
+.perm-box summary > .icon:last-child {
+  transition: transform 0.25s;
+}
+.perm-box[open] summary > .icon:last-child {
+  transform: rotate(180deg);
+}
+.perm-box[open] .perms {
+  margin-top: 0.6rem;
+  animation: permIn 0.25s ease;
+}
+.perms {
+  display: grid;
+  gap: 0.45rem;
+}
+.perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+}
+.perm-label {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  color: var(--c-ink, #9c2a5c);
+}
+.perm-label > span {
+  display: grid;
+  color: var(--text);
+}
+.perm-label b {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.perm-label small {
+  font-size: 0.72rem;
+}
+.perm-seg {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--edge-strong, rgba(140, 90, 180, 0.42));
+}
+.perm-seg button {
+  padding: 0.28rem 0.7rem;
+  border-radius: 999px;
+  font: 600 0.76rem var(--font-ui);
+  color: var(--muted);
+  background: transparent;
+  transition: background 0.2s, color 0.2s;
+}
+.perm-seg button.on {
+  color: #fff;
+  background: linear-gradient(135deg, var(--c-a), var(--c-b));
+  box-shadow: 0 4px 10px -6px var(--c-glow);
+}
+.perm-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(120, 85, 150, 0.25);
+  transition: background 0.25s;
+}
+.perm-switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(80, 30, 90, 0.3);
+  transition: transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.perm-switch.on {
+  background: linear-gradient(135deg, var(--c-a), var(--c-b));
+}
+.perm-switch.on i {
+  transform: translateX(18px);
+}
+@media (max-width: 520px) {
+  .perm-row {
+    flex-wrap: wrap;
+  }
+  .perm-label small {
+    display: none;
+  }
+}
+
+/* ───────── Carrusel: fotos completas (horizontales y alargadas) ───────── */
+.cflow-card .cflow-img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.cflow-card .cflow-img.fill {
+  object-fit: cover;
+}
+.cflow-card .cflow-img.whole {
+  object-fit: contain;
+  filter: drop-shadow(0 10px 22px rgba(40, 10, 50, 0.35));
+}
+.cflow-card .cflow-blur {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(22px) saturate(1.3) brightness(1.05);
+  opacity: 0.85;
+}
+.cflow-reflect .cflow-img,
+.cflow-reflect .cflow-blur {
+  transform: scaleY(-1);
+}
+.cflow-reflect .cflow-blur {
+  transform: scaleY(-1);
+}
+.cflow-reflect img {
+  transform: scaleY(-1);
+}
+.cflow-face .ccard-badge,
+.cflow-face .cflow-open {
+  z-index: 3;
+}
+/* tarjeta activa más ancha para fotos horizontales; las vecinas se apartan lo justo */
+.cflow-ring {
+  --k: 1;
+}
+.cflow-card {
+  transform:
+    translateX(calc(var(--d) * var(--step) + clamp(-1, var(--d), 1) * var(--card-w) * (var(--k) - 1) / 2))
+    translateZ(calc(var(--abs) * -170px))
+    rotateY(calc(clamp(-1, var(--d), 1) * -38deg))
+    scale(calc(1 - var(--abs) * 0.04));
+  transition:
+    transform 0.65s cubic-bezier(0.22, 0.9, 0.3, 1),
+    width 0.65s cubic-bezier(0.22, 0.9, 0.3, 1),
+    margin-left 0.65s cubic-bezier(0.22, 0.9, 0.3, 1),
+    filter 0.65s,
+    opacity 0.5s;
+}
+.cflow-card.is-active {
+  width: min(calc(var(--card-w) * var(--k)), 86vw);
+  margin-left: calc(min(calc(var(--card-w) * var(--k)), 86vw) / -2);
+}
+
+/* ───────── Galería más compacta ───────── */
+.mosaic {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-auto-rows: 92px;
+  gap: 12px;
+}
+.mosaic .mcard-btn {
+  border-radius: 18px;
+}
+.mosaic .mcard-caption {
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  padding: 0.5rem 0.65rem;
+  border-radius: 13px;
+  gap: 0.15rem;
+}
+.mosaic .mcard-caption strong {
+  font-size: 0.95rem;
+  -webkit-line-clamp: 1;
+}
+.mosaic .mcard-slot.feat .mcard-caption strong {
+  font-size: clamp(1.15rem, 1.5vw, 1.5rem);
+  -webkit-line-clamp: 2;
+}
+.mosaic .mcard-caption small {
+  font-size: 0.68rem;
+}
+.mosaic .mcard-caption em {
+  font-size: 0.75rem;
+}
+.mosaic .mcard-slot:not(.feat):not(:hover) .mcard-caption em {
+  display: none;
+}
+.mosaic .mcard-date {
+  top: 8px;
+  left: 8px;
+  transform: scale(0.88);
+  transform-origin: top left;
+}
+.mosaic .mcard-badges {
+  top: 8px;
+  right: 8px;
+  gap: 4px;
+}
+.mosaic .badge {
+  width: 24px;
+  height: 24px;
+}
+
+/* Lapicito para editar el recuerdo */
+.mcard {
+  position: relative;
+}
+.mcard-edit {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--c-ink, #9c2a5c);
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.6));
+  -webkit-backdrop-filter: blur(12px) saturate(170%);
+  backdrop-filter: blur(12px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 6px 14px -8px rgba(60, 20, 70, 0.6);
+  opacity: 0.85;
+  transform: scale(0.92);
+  transition: opacity 0.2s, transform 0.25s cubic-bezier(0.3, 1.5, 0.5, 1), background 0.2s, color 0.2s;
+}
+.mcard:hover .mcard-edit {
+  opacity: 1;
+  transform: scale(1);
+}
+.mcard-edit:hover {
+  color: #fff;
+  background: linear-gradient(135deg, var(--c-a), var(--c-b));
+  transform: scale(1.1) rotate(-12deg) !important;
+}
+.mcard:has(.mcard-edit) .mcard-badges {
+  right: 44px;
+}
+@media (max-width: 640px) {
+  .mosaic {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 84px;
+    gap: 9px;
+  }
+  .mcard-edit {
+    opacity: 1;
+  }
+}
+
+/* Sorpréndeme: alterna dos animaciones iguales para que se repita en cada clic */
+.cflow.is-surprise.s0 .cflow-ring {
+  animation-name: cflowSurpriseB;
+}
+.cflow.is-surprise.s0 .cflow-card.is-active .cflow-face {
+  animation-name: cflowGlowB;
+}
+@keyframes cflowSurpriseB {
+  0% {
+    transform: scale(1);
+    filter: blur(0);
+  }
+  35% {
+    transform: scale(0.9) rotateY(-8deg);
+    filter: blur(3px) brightness(1.15);
+  }
+  100% {
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+@keyframes cflowGlowB {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-a) 70%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 14px color-mix(in srgb, var(--c-a) 0%, transparent), 0 0 60px var(--c-b);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+
+/* ───────── Carrusel: barras más delgadas para que mande la foto ───────── */
+.view-carousel .story-hero.collapsed,
+.view-carousel .album-hero {
+  padding-top: 0.45rem !important;
+  padding-bottom: 0.45rem !important;
+  border-radius: 22px;
+}
+.view-carousel .story-top .btn,
+.view-carousel .album-hero .btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 0.85rem;
+  font-size: 0.85rem;
+}
+.view-carousel .story-top .icon-btn,
+.view-carousel .collapse-btn {
+  width: 36px;
+  height: 36px;
+}
+.view-carousel .album-hero-compact,
+.view-carousel .album-desc {
+  display: none;
+}
+.view-carousel .cflow {
+  --card-h: clamp(250px, calc(100vh - 360px), 560px);
+  gap: 0.6rem;
+}
+.view-carousel .cflow-info {
+  padding: 0.55rem 1rem 0.5rem;
+  gap: 0.35rem 1rem;
+  border-radius: 20px;
+}
+.view-carousel .cflow-text {
+  gap: 0.7rem;
+  align-items: center;
+}
+.view-carousel .cflow-count {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.72rem;
+}
+.view-carousel .cflow-text-body {
+  gap: 0.1rem;
+}
+.view-carousel .cflow-text h3 {
+  font-size: clamp(1.05rem, 1.4vw, 1.35rem);
+}
+.view-carousel .cflow-meta {
+  font-size: 0.76rem;
+}
+.view-carousel .cflow-note {
+  font-size: 0.8rem;
+  line-height: 1.35;
+  margin: 0;
+}
+.view-carousel .cflow-controls {
+  gap: 0.35rem;
+}
+.view-carousel .cflow-controls .icon-btn {
+  width: 38px;
+  height: 38px;
+}
+.view-carousel .cflow-controls .btn {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 0.95rem;
+  font-size: 0.85rem;
+}
+.view-carousel .cflow-progress button {
+  height: 4px;
+}
+
+/* ───────── Historia dinámica ───────── */
+.tl-card-wrap {
+  transform-style: preserve-3d;
+}
+.tl-progress {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  translate: -50% 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.tl-progress-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  transform-origin: top;
+  background: linear-gradient(var(--c-a), var(--c-b));
+  box-shadow: 0 0 14px var(--c-a), 0 0 30px color-mix(in srgb, var(--c-b) 60%, transparent);
+}
+.tl-comet {
+  position: absolute;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(135deg, var(--c-a), var(--c-b));
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--c-a) 25%, transparent), 0 0 22px var(--c-b);
+  animation: tiBeat 1.6s ease-in-out infinite;
+}
+.tl-date {
+  z-index: 2;
+  transition: background 0.4s, box-shadow 0.4s, border-color 0.4s;
+}
+.tl-date b,
+.tl-date small {
+  transition: color 0.4s;
+}
+.tl-item.is-now .tl-date {
+  background: linear-gradient(135deg, var(--c-a), var(--c-b));
+  border-color: #fff;
+  box-shadow: 0 0 0 7px color-mix(in srgb, var(--c-a) 28%, transparent), 0 0 28px var(--c-b);
+}
+.tl-item.is-now .tl-date b,
+.tl-item.is-now .tl-date small {
+  color: #fff;
+}
+.tl-ripple {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--c-a);
+  opacity: 0;
+  pointer-events: none;
+}
+.tl-item.is-now .tl-ripple {
+  animation: tlRipple 1.8s ease-out infinite;
+}
+@keyframes tlRipple {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+.tl-card {
+  transition:
+    transform 0.45s cubic-bezier(0.22, 0.9, 0.3, 1),
+    box-shadow 0.45s;
+}
+.tl-item.is-now .tl-card {
+  transform: translateY(-4px) scale(1.015);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 26px 50px -24px var(--c-glow),
+    0 0 0 2px color-mix(in srgb, var(--c-a) 40%, transparent);
+}
+.tl-card:hover {
+  transform: translateY(-6px) scale(1.02);
+}
+/* la foto entra con un acercamiento suave (efecto Ken Burns) */
+.tl-card .tl-photo img.kb {
+  animation: tlKenBurns 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes tlKenBurns {
+  from {
+    transform: scale(1.22);
+    filter: saturate(0.6) brightness(1.1);
+  }
+  to {
+    transform: scale(1);
+    filter: none;
+  }
+}
+.tl-card .tl-day {
+  transition: transform 0.35s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.tl-item.is-now .tl-day {
+  transform: scale(1.08);
+}
+@media (max-width: 860px) {
+  .tl-progress {
+    left: 29px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-comet,
+  .tl-item.is-now .tl-ripple,
+  .tl-card .tl-photo img.kb {
+    animation: none;
+  }
+}
+/* en Sorpréndeme las tarjetas aparecen ya en su lugar (sin cruzar fotos por el centro) */
+.cflow.is-surprise .cflow-card {
+  transition: none;
+}
+
+/* ───────── Editor de audio v3: cinta + canción completa ───────── */
+.trimmer {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.trimmer-play {
+  margin-top: 0;
+  align-self: start;
+  margin-top: 14px;
+}
+.trimmer-track {
+  height: 62px;
+  margin-top: 14px;
+  overflow: visible;
+  cursor: grab;
+}
+.trimmer.is-dragging .trimmer-track {
+  cursor: grabbing;
+}
+.trimmer-track.fixed {
+  cursor: default;
+}
+.trimmer-bars {
+  inset: 8px 6px;
+  gap: 2px;
+}
+.trimmer-bars i {
+  border-radius: 3px;
+  transition: background 0.15s, height 0.25s ease;
+}
+.trimmer.is-dragging .trimmer-bars i {
+  transition: background 0.15s;
+}
+.trimmer-window {
+  top: 0;
+  bottom: 0;
+  border-radius: 12px;
+  border: 2px solid var(--c-ink, #9c2a5c);
+  background: color-mix(in srgb, var(--c-a) 14%, transparent);
+  box-shadow: 0 8px 18px -10px rgba(120, 40, 100, 0.6);
+  pointer-events: none;
+  transition: left 0.12s ease-out;
+}
+.trimmer.is-dragging .trimmer-window {
+  transition: none;
+}
+.trimmer-tag {
+  position: absolute;
+  top: -21px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font: 700 0.68rem var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  background: linear-gradient(135deg, var(--c-a), var(--c-b));
+  white-space: nowrap;
+}
+.trimmer-window .trimmer-head {
+  top: 3px;
+  bottom: 3px;
+}
+.trimmer-mini {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 22px;
+  padding: 3px 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(140, 90, 180, 0.2);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.trimmer-mini i {
+  flex: 1;
+  min-width: 1px;
+  border-radius: 1px;
+  background: rgba(120, 85, 150, 0.3);
+}
+.trimmer-mini-win {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 5px;
+  border: 2px solid var(--c-ink, #9c2a5c);
+  background: color-mix(in srgb, var(--c-a) 30%, transparent);
+  pointer-events: none;
+}

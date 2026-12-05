@@ -8,6 +8,8 @@ import { reversePlace, type Place } from '../geo'
 const LocationPicker = lazy(() => import('./Maps').then((m) => ({ default: m.LocationPicker })))
 import { Icon, Modal, useToast } from './ui'
 import { AudioTrimmer } from './AudioTrimmer'
+import { decodeSong, trimSong } from '../audioClip'
+import { CLIP_SECONDS } from '../music'
 
 const MAX_VIDEO_SECONDS = 90
 const MAX_VIDEO_MB = 60
@@ -165,7 +167,20 @@ function EditorBody({
         form.set('video', visual.file)
         if (thumb) form.set('thumb', thumb, 'thumb.jpg')
       }
-      if (music) form.set('music', music)
+      // Solo se guarda el fragmento elegido (15 s), no la canción entera
+      if (hasMusic && musicSrc) {
+        let song: AudioBuffer | null = null
+        try {
+          song = await decodeSong(musicSrc)
+        } catch {
+          if (music && music.size > 3.5 * 1024 * 1024) throw new Error('No pudimos leer esa canción. Prueba con un MP3.')
+        }
+        if (song && (music || song.duration > CLIP_SECONDS + 0.5)) {
+          const clip = await trimSong(song, musicStart)
+          form.set('music', clip, `${(musicTitle || 'cancion').slice(0, 60)}.wav`)
+          form.set('music_start', '0')
+        } else if (music) form.set('music', music)
+      }
       if (removeMusic && !music) form.set('remove_music', '1')
       const saved = await sendMemory(memory ? { memoryId: memory.id } : { albumId }, form, setProgress)
       // Lo que acabamos de subir ya está en el navegador: se reusa al abrir

@@ -78,7 +78,24 @@ function forgetMemoryFiles(id: string) {
 }
 
 // Permisos: quién es miembro de qué álbum (se borra ante cualquier cambio de miembros)
-const roleCache = new Map<string, { role: Role | null; at: number }>()
+const roleCache = new Map<string, { role: Role | null; perms: Perms; at: number }>()
+
+/* Qué puede hacer cada invitado: subir recuerdos, y editar/borrar nada, solo lo suyo o todo */
+type Scope = 'none' | 'own' | 'all'
+type Perms = { upload: boolean; edit: Scope; delete: Scope }
+const DEFAULT_PERMS: Perms = { upload: true, edit: 'own', delete: 'own' }
+const OWNER_PERMS: Perms = { upload: true, edit: 'all', delete: 'all' }
+const SCOPES = ['none', 'own', 'all'] as const
+function readPerms(v: unknown): Perms {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  const scope = (x: unknown, d: Scope) => (SCOPES.includes(x as Scope) ? (x as Scope) : d)
+  return {
+    upload: typeof o.upload === 'boolean' ? o.upload : DEFAULT_PERMS.upload,
+    edit: scope(o.edit, DEFAULT_PERMS.edit),
+    delete: scope(o.delete, DEFAULT_PERMS.delete),
+  }
+}
+const allows = (scope: Scope, mine: boolean) => scope === 'all' || (scope === 'own' && mine)
 const ROLE_TTL = 5 * 60_000
 function forgetRoles() {
   roleCache.clear()
@@ -127,6 +144,8 @@ async function migrate() {
       PRIMARY KEY (album_id, user_id)
     );
     ALTER TABLE album_members ADD COLUMN IF NOT EXISTS joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+    ALTER TABLE album_members ADD COLUMN IF NOT EXISTS perms JSONB;
+    ALTER TABLE albums ADD COLUMN IF NOT EXISTS invite_perms JSONB;
     ALTER TABLE album_members DROP CONSTRAINT IF EXISTS album_members_role_check;
     ALTER TABLE album_members ADD CONSTRAINT album_members_role_check
       CHECK (role IN ('owner', 'partner', 'family', 'friend'));
@@ -287,18 +306,24 @@ function isDate(v: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(v)
 }
 
-async function membership(userId: string, albumId: string) {
-  if (!isUuid(albumId)) return null
+async function memberAccess(userId: string, albumId: string) {
+  if (!isUuid(albumId)) return { role: null, perms: DEFAULT_PERMS }
   const key = `${userId}:${albumId}`
   const hit = roleCache.get(key)
-  if (hit && Date.now() - hit.at < ROLE_TTL) return hit.role
+  if (hit && Date.now() - hit.at < ROLE_TTL) return hit
   const { rows } = await pool.query(
-    `SELECT role FROM album_members WHERE album_id = $1 AND user_id = $2`,
+    `SELECT role, perms FROM album_members WHERE album_id = $1 AND user_id = $2`,
     [albumId, userId],
   )
   const role = (rows[0]?.role as Role | undefined) ?? null
-  roleCache.set(key, { role, at: Date.now() })
-  return role
+  const perms = role === 'owner' ? OWNER_PERMS : readPerms(rows[0]?.perms)
+  const entry = { role, perms, at: Date.now() }
+  roleCache.set(key, entry)
+  return entry
+}
+
+async function membership(userId: string, albumId: string) {
+  return (await memberAccess(userId, albumId)).role
 }
 
 async function requireMember(userId: string, albumId: string) {
@@ -316,15 +341,16 @@ async function addMemberByCode(userId: string, code: string, roleIn: unknown) {
   const role = JOIN_ROLES.includes(roleIn as (typeof JOIN_ROLES)[number])
     ? (roleIn as Role)
     : 'partner'
-  const { rows } = await pool.query(`SELECT id FROM albums WHERE invite_code = $1`, [
+  const { rows } = await pool.query(`SELECT id, invite_perms FROM albums WHERE invite_code = $1`, [
     code.trim().toUpperCase(),
   ])
   const albumId = rows[0]?.id as string | undefined
   if (!albumId) throw new HttpError(404, 'Esta invitación ya no es válida')
+  // Quien entra con el enlace recibe los permisos que el dueño eligió para la invitación
   await pool.query(
-    `INSERT INTO album_members (album_id, user_id, role) VALUES ($1, $2, $3)
+    `INSERT INTO album_members (album_id, user_id, role, perms) VALUES ($1, $2, $3, $4)
      ON CONFLICT (album_id, user_id) DO NOTHING`,
-    [albumId, userId, role],
+    [albumId, userId, role, JSON.stringify(readPerms(rows[0]?.invite_perms))],
   )
   forgetRoles()
   return albumId
@@ -638,7 +664,7 @@ app.get('/api/albums/:id', auth, async (req: AuthedRequest, res) => {
   if (!isUuid(albumId)) throw new HttpError(404, 'Álbum no encontrado')
   // Álbum y miembros a la vez (un solo viaje); el JOIN ya comprueba que seas miembro
   const albumQ = pool.query(
-    `SELECT ${ALBUM_SUMMARY}, a.invite_code, a.cover_memory_id
+    `SELECT ${ALBUM_SUMMARY}, a.invite_code, a.invite_perms, a.cover_memory_id, m.perms AS my_perms
      FROM albums a
      JOIN album_members m ON m.album_id = a.id AND m.user_id = $2
      JOIN users u ON u.id = a.created_by
@@ -646,7 +672,7 @@ app.get('/api/albums/:id', auth, async (req: AuthedRequest, res) => {
     [albumId, req.userId],
   )
   const membersQ = pool.query(
-    `SELECT u.id, u.name, m.role, m.joined_at, (u.avatar IS NOT NULL) AS has_avatar,
+    `SELECT u.id, u.name, m.role, m.perms, m.joined_at, (u.avatar IS NOT NULL) AS has_avatar,
             COALESCE(octet_length(u.avatar), 0) AS avatar_v,
             (SELECT COUNT(*)::int FROM memories x WHERE x.album_id = m.album_id AND x.created_by = u.id) AS memory_count
      FROM album_members m JOIN users u ON u.id = m.user_id
@@ -657,7 +683,14 @@ app.get('/api/albums/:id', auth, async (req: AuthedRequest, res) => {
   const [{ rows }, members] = await Promise.all([albumQ, membersQ])
   const album = rows[0]
   if (!album) throw new HttpError(404, 'Álbum no encontrado')
-  if (album.role !== 'owner') delete album.invite_code
+  const isOwner = album.role === 'owner'
+  album.my_perms = isOwner ? OWNER_PERMS : readPerms(album.my_perms)
+  if (isOwner) album.invite_perms = readPerms(album.invite_perms)
+  else {
+    delete album.invite_code
+    delete album.invite_perms
+  }
+  for (const m of members.rows) m.perms = m.role === 'owner' ? OWNER_PERMS : readPerms(m.perms)
   res.json({ ...album, members: members.rows })
 })
 
@@ -839,6 +872,15 @@ app.delete('/api/albums/:id', auth, async (req: AuthedRequest, res) => {
   res.status(204).end()
 })
 
+// Permisos que recibirá quien entre con el enlace de invitación
+app.put('/api/albums/:id/invite/perms', auth, async (req: AuthedRequest, res) => {
+  const albumId = str(req.params.id, 40)
+  await requireOwner(req.userId!, albumId)
+  const perms = readPerms(req.body)
+  await pool.query(`UPDATE albums SET invite_perms = $2 WHERE id = $1`, [albumId, JSON.stringify(perms)])
+  res.json(perms)
+})
+
 app.post('/api/albums/:id/invite/regenerate', auth, async (req: AuthedRequest, res) => {
   const albumId = str(req.params.id, 40)
   await requireOwner(req.userId!, albumId)
@@ -867,13 +909,15 @@ app.delete('/api/albums/:id/members/:userId', auth, async (req: AuthedRequest, r
 app.patch('/api/albums/:id/members/:userId', auth, async (req: AuthedRequest, res) => {
   const albumId = str(req.params.id, 40)
   const target = str(req.params.userId, 40)
-  const role = str(req.body.role, 20)
-  if (!['partner', 'family', 'friend'].includes(role)) throw new HttpError(400, 'Rol no válido')
+  const role = req.body.role === undefined ? null : str(req.body.role, 20)
+  if (role !== null && !['partner', 'family', 'friend'].includes(role)) throw new HttpError(400, 'Rol no válido')
+  const perms = req.body.perms === undefined ? null : JSON.stringify(readPerms(req.body.perms))
   if ((await requireMember(req.userId!, albumId)) !== 'owner')
-    throw new HttpError(403, 'Solo quien creó el álbum puede cambiar roles')
+    throw new HttpError(403, 'Solo quien creó el álbum puede cambiar permisos')
   const { rowCount } = await pool.query(
-    `UPDATE album_members SET role = $3 WHERE album_id = $1 AND user_id = $2 AND role <> 'owner'`,
-    [albumId, target, role],
+    `UPDATE album_members SET role = COALESCE($3, role), perms = COALESCE($4::jsonb, perms)
+     WHERE album_id = $1 AND user_id = $2 AND role <> 'owner'`,
+    [albumId, target, role, perms],
   )
   if (!rowCount) throw new HttpError(404, 'Esa persona no está en el álbum')
   forgetRoles()
@@ -930,7 +974,9 @@ function cacheUploads(id: string, files: { photo?: Express.Multer.File; video?: 
 
 app.post('/api/albums/:id/memories', auth, mediaUpload, async (req: AuthedRequest, res) => {
   const albumId = str(req.params.id, 40)
-  await requireMember(req.userId!, albumId)
+  const me = await memberAccess(req.userId!, albumId)
+  if (!me.role) throw new HttpError(404, 'Álbum no encontrado')
+  if (!me.perms.upload) throw new HttpError(403, 'El dueño del álbum no te dio permiso para subir recuerdos')
   const f = readMemoryFields(req)
   const photo = fileFrom(req, 'photo')
   const video = fileFrom(req, 'video')
@@ -976,9 +1022,10 @@ async function memoryAccess(userId: string, memoryId: string) {
   if (!isUuid(memoryId)) throw new HttpError(404, 'Recuerdo no encontrado')
   const known = memoryOwner.get(memoryId)
   if (known) {
-    const role = await membership(userId, known.album_id)
+    const { role, perms } = await memberAccess(userId, known.album_id)
     if (!role) throw new HttpError(404, 'Recuerdo no encontrado')
-    return { ...known, role, canManage: role === 'owner' || known.created_by === userId }
+    const mine = known.created_by === userId
+    return { ...known, role, canEdit: allows(perms.edit, mine), canDelete: allows(perms.delete, mine) }
   }
   const { rows } = await pool.query(
     `SELECT m.album_id, m.created_by, am.role
@@ -990,13 +1037,15 @@ async function memoryAccess(userId: string, memoryId: string) {
   const row = rows[0] as { album_id: string; created_by: string; role: Role } | undefined
   if (!row) throw new HttpError(404, 'Recuerdo no encontrado')
   memoryOwner.set(memoryId, { album_id: row.album_id, created_by: row.created_by })
-  return { ...row, canManage: row.role === 'owner' || row.created_by === userId }
+  const { perms } = await memberAccess(userId, row.album_id)
+  const mine = row.created_by === userId
+  return { ...row, canEdit: allows(perms.edit, mine), canDelete: allows(perms.delete, mine) }
 }
 
 app.put('/api/memories/:id', auth, mediaUpload, async (req: AuthedRequest, res) => {
   const id = str(req.params.id, 40)
   const access = await memoryAccess(req.userId!, id)
-  if (!access.canManage) throw new HttpError(403, 'Solo quien lo subió (o el dueño del álbum) puede editarlo')
+  if (!access.canEdit) throw new HttpError(403, 'No tienes permiso para editar este recuerdo')
   const f = readMemoryFields(req)
   const photo = fileFrom(req, 'photo')
   const video = fileFrom(req, 'video')
@@ -1052,7 +1101,7 @@ app.put('/api/memories/:id', auth, mediaUpload, async (req: AuthedRequest, res) 
 app.delete('/api/memories/:id', auth, async (req: AuthedRequest, res) => {
   const id = str(req.params.id, 40)
   const access = await memoryAccess(req.userId!, id)
-  if (!access.canManage) throw new HttpError(403, 'Solo quien lo subió (o el dueño del álbum) puede borrarlo')
+  if (!access.canDelete) throw new HttpError(403, 'No tienes permiso para borrar este recuerdo')
   await Promise.all([
     pool.query(`DELETE FROM memories WHERE id = $1`, [id]),
     pool.query(`UPDATE albums SET cover_memory_id = NULL WHERE cover_memory_id = $1`, [id]),

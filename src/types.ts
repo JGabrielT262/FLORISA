@@ -54,10 +54,15 @@ export type FamilyMember = {
   created_by: string | null
 }
 
+/** Qué puede hacer alguien en un álbum: editar/borrar nada, solo lo suyo o todo. */
+export type Scope = 'none' | 'own' | 'all'
+export type Perms = { upload: boolean; edit: Scope; delete: Scope }
+
 export type AlbumMember = {
   id: string
   name: string
   role: Role
+  perms?: Perms
   joined_at: string
   has_avatar: boolean
   avatar_v: number
@@ -88,6 +93,8 @@ export type AlbumSummary = {
 
 export type AlbumDetail = AlbumSummary & {
   invite_code?: string
+  invite_perms?: Perms
+  my_perms?: Perms
   cover_memory_id: string | null
   members: AlbumMember[]
 }

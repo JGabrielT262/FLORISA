@@ -8,6 +8,7 @@ import { AuthScreen } from './components/AuthScreen'
 import { Profile } from './components/Profile'
 import { SettingsMenu, type SettingsAction } from './components/SettingsMenu'
 import { Avatar, Icon, Spinner, ToastProvider, Tilt, useToast } from './components/ui'
+import { TabIcon } from './components/TabIcons'
 import { avatarPath, COLORS, ROLE_LABEL } from './lib'
 import type { AlbumColor, AlbumSummary, InviteInfo, Role, SessionUser } from './types'
 
@@ -354,7 +355,7 @@ function Shell() {
                 }
               >
                 <span className="topbar-tab-indicator" aria-hidden="true" />
-                {albumTabs.map(([v, icon, label]) => (
+                {albumTabs.map(([v, , label]) => (
                   <button
                     key={v}
                     type="button"
@@ -362,7 +363,7 @@ function Shell() {
                     onClick={() => changeAlbumView(v)}
                   >
                     <span>
-                      <Icon name={icon} size={16} /> <span className="hide-sm">{label}</span>
+                      <TabIcon name={v} /> <span className="hide-sm">{label}</span>
                     </span>
                   </button>
                 ))}

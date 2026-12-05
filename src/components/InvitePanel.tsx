@@ -1,8 +1,11 @@
-import { useState } from 'react'
-import { regenerateInvite, removeMember, setMemberRole } from '../api'
+import { useEffect, useState } from 'react'
+import { regenerateInvite, removeMember, setInvitePerms, setMemberPerms, setMemberRole } from '../api'
 import { avatarPath, colorVars, formatDate, inviteLink, ROLE_LABEL } from '../lib'
-import type { AlbumDetail } from '../types'
+import type { AlbumDetail, Perms } from '../types'
+import { PermsEditor, permsSummary } from './PermsEditor'
 import { Avatar, Icon, Modal, useToast } from './ui'
+
+const DEFAULT_PERMS: Perms = { upload: true, edit: 'own', delete: 'own' }
 
 type EditableRole = 'partner' | 'family' | 'friend'
 const EDITABLE_ROLES: EditableRole[] = ['partner', 'family', 'friend']
@@ -27,6 +30,48 @@ export function InvitePanel({
   const [confirmKick, setConfirmKick] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const isOwner = album.role === 'owner'
+  const [openPerms, setOpenPerms] = useState<string | null>(null)
+  const [invitePerms, setInvitePermsState] = useState<Perms>(album.invite_perms ?? DEFAULT_PERMS)
+  const [memberPerms, setMemberPermsState] = useState<Record<string, Perms>>({})
+  useEffect(() => {
+    if (album.invite_perms) setInvitePermsState(album.invite_perms)
+    setMemberPermsState({})
+  }, [album])
+  useEffect(() => {
+    if (!open) setOpenPerms(null)
+  }, [open])
+
+  async function saveInvitePerms(p: Perms) {
+    const before = invitePerms
+    setInvitePermsState(p)
+    try {
+      await setInvitePerms(album.id, p)
+      toast('Permisos del enlace guardados')
+      onChanged()
+    } catch (err) {
+      setInvitePermsState(before)
+      toast(err instanceof Error ? err.message : 'No se pudo guardar')
+    }
+  }
+
+  async function savePerms(userId: string, name: string, p: Perms) {
+    setMemberPermsState((m) => ({ ...m, [userId]: p }))
+    setBusy(userId)
+    try {
+      await setMemberPerms(album.id, userId, p)
+      toast(`Permisos de ${name} guardados`)
+      onChanged()
+    } catch (err) {
+      setMemberPermsState((m) => {
+        const n = { ...m }
+        delete n[userId]
+        return n
+      })
+      toast(err instanceof Error ? err.message : 'No se pudieron guardar')
+    } finally {
+      setBusy(null)
+    }
+  }
   const link = album.invite_code ? inviteLink(album.invite_code) : ''
   const message = `Te invito a nuestro álbum “${album.name}” en Florisa 💫 ${link}`
 
@@ -139,6 +184,17 @@ export function InvitePanel({
                 <Icon name="refresh" size={16} /> Nuevo enlace
               </button>
             </div>
+            <details className="perm-box glass">
+              <summary>
+                <Icon name="lock" size={16} />
+                <span>
+                  <b>Qué podrán hacer quienes entren con este enlace</b>
+                  <small className="muted">{permsSummary(invitePerms)}</small>
+                </span>
+                <Icon name="chevron" size={16} />
+              </summary>
+              <PermsEditor value={invitePerms} onChange={saveInvitePerms} />
+            </details>
           </>
         )}
 
@@ -149,8 +205,10 @@ export function InvitePanel({
           {album.members.map((m) => {
             const editable = isOwner && m.role !== 'owner'
             const sure = confirmKick === m.id
+            const p = memberPerms[m.id] ?? m.perms ?? DEFAULT_PERMS
+            const showPerms = editable && openPerms === m.id
             return (
-              <li key={m.id} className={`member glass${sure ? ' member-confirm' : ''}`}>
+              <li key={m.id} className={`member glass${sure ? ' member-confirm' : ''}${showPerms ? ' member-open' : ''}`}>
                 <Avatar name={m.name} src={avatarPath(m)} />
                 <span className="member-name">
                   <strong>
@@ -162,6 +220,9 @@ export function InvitePanel({
                     {m.memory_count !== undefined &&
                       ` · ${m.memory_count} ${m.memory_count === 1 ? 'recuerdo' : 'recuerdos'}`}
                   </small>
+                  {m.role !== 'owner' && (editable || m.id === meId) && (
+                    <small className="member-perms">{permsSummary(p)}</small>
+                  )}
                 </span>
                 {sure ? (
                   <span className="member-actions">
@@ -189,6 +250,15 @@ export function InvitePanel({
                         </option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      className={`icon-btn perm-btn${showPerms ? ' on' : ''}`}
+                      onClick={() => setOpenPerms(showPerms ? null : m.id)}
+                      title={`Permisos de ${m.name}`}
+                      aria-expanded={showPerms}
+                    >
+                      <Icon name="lock" size={16} />
+                    </button>
                     <button type="button" className="icon-btn danger" onClick={() => setConfirmKick(m.id)} title={`Quitar a ${m.name}`}>
                       <Icon name="trash" size={16} />
                     </button>
@@ -197,6 +267,11 @@ export function InvitePanel({
                   <span className="role-tag" style={colorVars(album.color)}>
                     {ROLE_LABEL[m.role]}
                   </span>
+                )}
+                {showPerms && !sure && (
+                  <div className="member-perm-editor">
+                    <PermsEditor value={p} disabled={busy === m.id} onChange={(np) => savePerms(m.id, m.name, np)} />
+                  </div>
                 )}
               </li>
             )

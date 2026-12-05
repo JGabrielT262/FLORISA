@@ -1,7 +1,7 @@
-import { motion } from 'framer-motion'
+import { motion, useInView, useScroll, useSpring, useTransform } from 'framer-motion'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deleteAlbum, deleteMemory, getAlbum, listMemories, updateAlbum } from '../api'
-import { hoverEnd, hoverStart, playClip, stopClip } from '../music'
+import { CLIP_SECONDS, hoverEnd, hoverStart, playClip, stopClip } from '../music'
 import { avatarPath, colorVars, daysBetween, KINDS, formatDate, monthKey, useMediaUrl, useReducedMotion } from '../lib'
 import type { AlbumDetail, Memory, SessionUser } from '../types'
 import { AlbumWizard } from './AlbumWizard'
@@ -23,11 +23,13 @@ function MemoryCard({
   onOpen,
   index,
   featured = false,
+  onEdit,
 }: {
   memory: Memory
   onOpen: () => void
   index: number
   featured?: boolean
+  onEdit?: () => void
 }) {
   const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
   const [ratio, setRatio] = useState<number | null>(null)
@@ -92,6 +94,20 @@ function MemoryCard({
             )}
           </span>
         </button>
+        {onEdit && (
+          <button
+            type="button"
+            className="mcard-edit"
+            title="Editar recuerdo"
+            aria-label={`Editar ${memory.title || 'recuerdo'}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onEdit()
+            }}
+          >
+            <Icon name="edit" size={15} />
+          </button>
+        )}
       </Tilt>
     </motion.div>
   )
@@ -131,8 +147,30 @@ function MonthHeader({ month, items }: { month: string; items: Memory[] }) {
 
 /* ───────── Carrusel 3D (coverflow) ───────── */
 
+/** Mezcla las fotos para que cada vez el carrusel cuente la historia en otro orden. */
+function shuffle<T>(list: T[]): T[] {
+  const a = list.slice()
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j]!, a[i]!]
+  }
+  return a
+}
+
+// Con canción, la foto dura su fragmento completo (15 s); el cambio arranca un poco
+// antes para que la siguiente canción entre mientras la anterior se apaga.
+const CROSSFADE_MS = 1800
+const MUSIC_DWELL_MS = CLIP_SECONDS * 1000 - CROSSFADE_MS + 300
+const PHOTO_DWELL_MS = 5000
+
+const BURST = Array.from({ length: 14 }, (_, i) => ({
+  angle: (i / 14) * 360 + (i % 2 ? 9 : -9),
+  dist: 120 + (i % 3) * 55,
+  glyph: i % 3 === 0 ? '♥' : i % 3 === 1 ? '✦' : '✧',
+}))
+
 function Carousel({
-  memories,
+  memories: source,
   onOpen,
   suspended,
 }: {
@@ -141,8 +179,13 @@ function Carousel({
   suspended: boolean
 }) {
   const reduced = useReducedMotion()
+  const idsKey = source.map((m) => m.id).join(',')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const memories = useMemo(() => shuffle(source), [idsKey])
   const n = memories.length
   const [active, setActive] = useState(0)
+  const [surprise, setSurprise] = useState(0)
+  const fadeMs = useRef(CROSSFADE_MS)
   const [playing, setPlaying] = useState(!reduced)
   const drag = useRef<{ x: number; moved: boolean } | null>(null)
   const idle = useRef(performance.now())
@@ -157,18 +200,40 @@ function Carousel({
   const go = useCallback(
     (dir: number) => {
       idle.current = performance.now()
+      fadeMs.current = 1100
       setActive((i) => (((i + dir) % n) + n) % n)
     },
     [n],
   )
 
+  /** Sorpréndeme: salta a un recuerdo al azar (lejos del actual) con una lluvia de destellos. */
+  const surpriseMe = useCallback(() => {
+    if (n < 2) return
+    idle.current = performance.now()
+    fadeMs.current = 1300
+    // El destino se elige una sola vez (fuera del setState) para que no cambie de foto dos veces
+    const i = activeRef.current
+    const far = n > 6
+    let j = i
+    while (j === i || (far && Math.min(Math.abs(j - i), n - Math.abs(j - i)) < 3)) j = Math.floor(Math.random() * n)
+    activeRef.current = j
+    setActive(j)
+    setSurprise((k) => k + 1)
+  }, [n])
+  useEffect(() => {
+    if (!surprise) return
+    const t = window.setTimeout(() => setSurprise(0), 1100)
+    return () => clearTimeout(t)
+  }, [surprise])
+
   useEffect(() => {
     if (!playing || n < 2) return
     const id = window.setInterval(() => {
       if (drag.current) return
-      // con canción, la foto se queda más tiempo para que la música se disfrute
-      if (performance.now() - idle.current < (memoriesRef.current[activeRef.current]?.has_music ? 9000 : 4200)) return
+      // con canción, la foto se queda sus 15 s para que la música se disfrute
+      if (performance.now() - idle.current < (memoriesRef.current[activeRef.current]?.has_music ? MUSIC_DWELL_MS : PHOTO_DWELL_MS)) return
       idle.current = performance.now()
+      fadeMs.current = CROSSFADE_MS
       setActive((i) => (i + 1) % n)
     }, 500)
     return () => clearInterval(id)
@@ -179,28 +244,39 @@ function Carousel({
       if ((e.target as HTMLElement)?.closest('input, textarea, [role=dialog]')) return
       if (e.key === 'ArrowLeft') go(-1)
       if (e.key === 'ArrowRight') go(1)
+      if (e.key.toLowerCase() === 's') surpriseMe()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [go])
+  }, [go, surpriseMe])
 
   const current = memories[active]!
 
-  // La música acompaña a la foto: al pasar a otra, una canción se funde con la siguiente
+  // La música acompaña a la foto: al pasar a otra, una canción se funde con la siguiente.
+  // Si la foto nueva no tiene canción, la anterior se apaga con un fundido (y se cancela la que iba a sonar).
   useEffect(() => {
     if (suspended) return
-    const t = window.setTimeout(() => {
-      if (current.has_music) void playClip('carousel', current.id, current.music_start ?? 0, 1400)
-      else stopClip('carousel', 1400)
-    }, 250)
+    if (!current.has_music) {
+      stopClip('carousel', fadeMs.current)
+      return
+    }
+    const t = window.setTimeout(() => void playClip('carousel', current.id, current.music_start ?? 0, fadeMs.current), 200)
     return () => clearTimeout(t)
   }, [current.id, current.has_music, current.music_start, suspended])
   useEffect(() => () => stopClip('carousel', 900), [])
   const ambient = useMediaUrl(current.id, 'thumb', current.has_thumb)
   const reach = n >= 7 ? 3 : Math.floor((n - 1) / 2) + (n % 2 === 0 && n > 1 ? 1 : 0)
+  // La foto activa horizontal se muestra en una tarjeta más ancha (y las vecinas se apartan)
+  const [, bump] = useState(0)
+  useEffect(() => {
+    const l = () => bump((x) => x + 1)
+    ratioListeners.add(l)
+    return () => void ratioListeners.delete(l)
+  }, [])
+  const grow = widen(photoRatio.get(current.id))
 
   return (
-    <section className="cflow">
+    <section className={`cflow${surprise ? ` is-surprise s${surprise % 2}` : ''}`}>
       <div
         className="cflow-stage"
         onPointerDown={(e) => {
@@ -225,7 +301,16 @@ function Carousel({
         }}
       >
         {ambient && <img className="cflow-ambient" src={ambient} alt="" aria-hidden="true" />}
-        <div className="cflow-ring">
+        {surprise > 0 && !reduced && (
+          <div key={surprise} className="cflow-burst" aria-hidden="true">
+            {BURST.map((b, i) => (
+              <span key={i} style={{ '--a': `${b.angle}deg`, '--r': `${b.dist}px`, animationDelay: `${(i % 4) * 40}ms` } as React.CSSProperties}>
+                {b.glyph}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="cflow-ring" style={{ '--k': grow } as React.CSSProperties}>
           {memories.map((m, i) => {
             // distancia circular más corta a la foto activa
             let d = i - active
@@ -317,6 +402,15 @@ function Carousel({
           <button type="button" className="icon-btn glass" onClick={() => go(1)} aria-label="Siguiente">
             <Icon name="next" />
           </button>
+          <button
+            type="button"
+            className="icon-btn glass cflow-surprise"
+            onClick={surpriseMe}
+            aria-label="Sorpréndeme"
+            title="Sorpréndeme (S)"
+          >
+            <Icon name="sparkle" />
+          </button>
           <button type="button" className="btn btn-primary" onClick={() => onOpen(current.id)}>
             <Icon name="eye" size={17} /> Abrir recuerdo
           </button>
@@ -337,16 +431,55 @@ function Carousel({
   )
 }
 
+/* Forma de cada foto (ancho/alto), recordada para que la tarjeta y su reflejo coincidan */
+const photoRatio = new Map<string, number>()
+const ratioListeners = new Set<() => void>()
+const CARD_RATIO = 1 / 1.3
+/** Cuánto se ensancha la tarjeta activa para una foto horizontal (1 = normal). */
+function widen(ratio: number | undefined) {
+  if (!ratio || ratio <= CARD_RATIO * 1.16) return 1
+  return Math.min(ratio / CARD_RATIO, 2.3)
+}
+
+/**
+ * La foto entera, sin recortes: si su forma se parece a la tarjeta la llena;
+ * si es horizontal o muy alargada se ve completa sobre un fondo difuminado de sí misma.
+ */
+function FitPhoto({ id, url }: { id: string; url: string }) {
+  const [ratio, setRatio] = useState(() => photoRatio.get(id) ?? 0)
+  const fits = ratio > 0 && Math.abs(ratio - CARD_RATIO) / CARD_RATIO < 0.16
+  return (
+    <>
+      {!fits && <img className="cflow-blur" src={url} alt="" draggable={false} />}
+      <img
+        className={`cflow-img ${fits ? 'fill' : 'whole'}`}
+        src={url}
+        alt=""
+        draggable={false}
+        onLoad={(e) => {
+          const { naturalWidth: w, naturalHeight: h } = e.currentTarget
+          if (!w || !h) return
+          if (photoRatio.get(id) !== w / h) {
+            photoRatio.set(id, w / h)
+            ratioListeners.forEach((l) => l())
+          }
+          setRatio(w / h)
+        }}
+      />
+    </>
+  )
+}
+
 function CarouselReflection({ memory }: { memory: Memory }) {
   const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
-  return <span className="cflow-reflect" aria-hidden="true">{url && <img src={url} alt="" draggable={false} />}</span>
+  return <span className="cflow-reflect" aria-hidden="true">{url && <FitPhoto id={memory.id} url={url} />}</span>
 }
 
 function CarouselMedia({ memory }: { memory: Memory }) {
   const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
   return (
     <>
-      {url ? <img src={url} alt="" draggable={false} /> : <span className="thumb-empty" />}
+      {url ? <FitPhoto id={memory.id} url={url} /> : <span className="thumb-empty" />}
       {memory.has_video && (
         <span className="badge ccard-badge">
           <Icon name="play" size={12} />
@@ -374,19 +507,38 @@ function TimelineItem({
   const dt = new Date(y!, mo! - 1, d!)
   const mon = dt.toLocaleDateString('es-MX', { month: 'short' }).replace('.', '')
   const weekday = dt.toLocaleDateString('es-MX', { weekday: 'long' })
+  const ref = useRef<HTMLLIElement>(null)
+  // Entra en escena una vez, y se ilumina mientras está en el centro de la pantalla
+  const seen = useInView(ref, { once: true, margin: '-80px 0px' })
+  const now = useInView(ref, { margin: '-42% 0px -42% 0px' })
+  const dir = side === 'left' ? -1 : 1
   return (
-    <motion.li
-      className={`tl-item ${side}`}
-      initial={{ opacity: 0, y: 40, rotateY: side === 'left' ? 14 : -14 }}
-      whileInView={{ opacity: 1, y: 0, rotateY: 0 }}
-      viewport={{ once: true, margin: '-60px' }}
-      transition={{ type: 'spring', stiffness: 90, damping: 18 }}
-    >
-      <span className="tl-date" aria-hidden="true">
+    <li ref={ref} className={`tl-item ${side}${now ? ' is-now' : ''}`}>
+      <motion.span
+        className="tl-date"
+        aria-hidden="true"
+        initial={{ scale: 0, rotate: -40 }}
+        animate={seen ? { scale: 1, rotate: 0 } : undefined}
+        transition={{ type: 'spring', stiffness: 260, damping: 14, delay: 0.05 }}
+      >
         <b>{d}</b>
         <small>{mon}</small>
-      </span>
-      <span className="tl-arm" aria-hidden="true" />
+        <span className="tl-ripple" />
+      </motion.span>
+      <motion.span
+        className="tl-arm"
+        aria-hidden="true"
+        style={{ originX: side === 'left' ? 1 : 0 }}
+        initial={{ scaleX: 0 }}
+        animate={seen ? { scaleX: 1 } : undefined}
+        transition={{ duration: 0.45, delay: 0.2, ease: 'easeOut' }}
+      />
+      <motion.div
+        className="tl-card-wrap"
+        initial={{ opacity: 0, x: dir * 90, rotateY: dir * -18, filter: 'blur(6px)' }}
+        animate={seen ? { opacity: 1, x: 0, rotateY: 0, filter: 'blur(0px)' } : undefined}
+        transition={{ type: 'spring', stiffness: 80, damping: 16, delay: 0.15 }}
+      >
       <button
         type="button"
         className="tl-card"
@@ -395,7 +547,7 @@ function TimelineItem({
         onMouseLeave={memory.has_music ? hoverEnd : undefined}
       >
         <span className="tl-photo">
-          {url ? <img src={url} alt="" loading="lazy" /> : <span className="thumb-empty" />}
+          {url ? <img src={url} alt="" loading="lazy" className={seen ? 'kb' : ''} /> : <span className="thumb-empty" />}
           {memory.has_video && (
             <span className="tl-badge">
               <Icon name="play" size={12} /> Video
@@ -429,7 +581,23 @@ function TimelineItem({
           )}
         </span>
       </button>
-    </motion.li>
+      </motion.div>
+    </li>
+  )
+}
+
+/** La línea de la historia se va llenando (con un corazón que la recorre) según bajas. */
+function TimelineProgress({ target }: { target: React.RefObject<HTMLOListElement | null> }) {
+  const { scrollYProgress } = useScroll({ target, offset: ['start 60%', 'end 60%'] })
+  const p = useSpring(scrollYProgress, { stiffness: 120, damping: 24, mass: 0.4 })
+  const top = useTransform(p, (v) => `${v * 100}%`)
+  return (
+    <div className="tl-progress" aria-hidden="true">
+      <motion.span className="tl-progress-fill" style={{ scaleY: p }} />
+      <motion.span className="tl-comet" style={{ top }}>
+        <Icon name="heart" size={13} />
+      </motion.span>
+    </div>
   )
 }
 
@@ -443,6 +611,7 @@ function Timeline({
   startDate: string | null
   onOpen: (id: string) => void
 }) {
+  const listRef = useRef<HTMLOListElement>(null)
   const rows: React.ReactNode[] = []
   let month = ''
   let side = 0
@@ -453,14 +622,21 @@ function Timeline({
       month = mk
       const count = memories.filter((x) => monthKey(x.date) === mk).length
       rows.push(
-        <li key={`ch-${mk}`} className="tl-chapter">
+        <motion.li
+          key={`ch-${mk}`}
+          className="tl-chapter"
+          initial={{ opacity: 0, scale: 0.6, y: 20 }}
+          whileInView={{ opacity: 1, scale: 1, y: 0 }}
+          viewport={{ once: true, margin: '-60px' }}
+          transition={{ type: 'spring', stiffness: 200, damping: 16 }}
+        >
           <span>
             <b>{mk}</b>
             <small>
               {count} {count === 1 ? 'recuerdo' : 'recuerdos'}
             </small>
           </span>
-        </li>,
+        </motion.li>,
       )
     } else if (prev) {
       const gap = daysBetween(prev.date, m.date)
@@ -499,7 +675,10 @@ function Timeline({
           </span>
         </header>
       )}
-      <ol className="timeline">{rows}</ol>
+      <ol className="timeline" ref={listRef}>
+        <TimelineProgress target={listRef} />
+        {rows}
+      </ol>
       <div className="tl-end">
         <Icon name="heart" size={16} /> Y la historia continúa…
       </div>
@@ -649,6 +828,8 @@ export function AlbumView({
   if (!album || !memories) return <Spinner label="Abriendo álbum…" />
 
   const isOwner = album.role === 'owner'
+  const perms = album.my_perms ?? (isOwner ? { upload: true, edit: 'all', delete: 'all' } : { upload: true, edit: 'own', delete: 'own' })
+  const can = (scope: string, mine: boolean) => scope === 'all' || (scope === 'own' && mine)
   const span = album.first_date && album.last_date ? daysBetween(album.first_date, album.last_date) : 0
 
   async function onDeleteMemory(m: Memory) {
@@ -746,7 +927,7 @@ export function AlbumView({
   )
 
   return (
-    <main className="page album-page" style={colorVars(album.color)}>
+    <main className={`page album-page view-${view}`} style={colorVars(album.color)}>
       {hasStory(album) ? (
         <Together album={album} top={heroBack} actions={heroActions} stats={heroStats} />
       ) : (
@@ -779,10 +960,16 @@ export function AlbumView({
             <Icon name="sparkle" size={34} />
           </span>
           <h2>Este álbum está esperando su primer recuerdo</h2>
-          <p className="muted">Sube una foto o un video corto, con su fecha, lugar y hasta una canción.</p>
-          <button type="button" className="btn btn-primary" onClick={() => setEditor({ memory: null })}>
-            <Icon name="plus" size={18} /> Agregar recuerdo
-          </button>
+          <p className="muted">
+            {perms.upload
+              ? 'Sube una foto o un video corto, con su fecha, lugar y hasta una canción.'
+              : 'Cuando suban recuerdos, los verás aquí.'}
+          </p>
+          {perms.upload && (
+            <button type="button" className="btn btn-primary" onClick={() => setEditor({ memory: null })}>
+              <Icon name="plus" size={18} /> Agregar recuerdo
+            </button>
+          )}
           {isOwner && album.members.length === 1 && (
             <button type="button" className="btn btn-ghost" onClick={() => setPeople(true)}>
               <Icon name="link" size={16} /> Invitar a alguien
@@ -803,6 +990,7 @@ export function AlbumView({
                   index={i}
                   featured={i === 0 && items.length >= 3}
                   onOpen={() => setOpenId(m.id)}
+                  onEdit={can(perms.edit, m.created_by === user.id) ? () => setEditor({ memory: m }) : undefined}
                 />
               ))}
             </div>
@@ -818,7 +1006,7 @@ export function AlbumView({
         <Timeline memories={chrono} startDate={album.start_date} onOpen={setOpenId} />
       )}
 
-      {(view === 'gallery' || view === 'timeline') && memories.length > 0 && (
+      {(view === 'gallery' || view === 'timeline') && memories.length > 0 && perms.upload && (
       <motion.button
         type="button"
         className="fab"
@@ -841,7 +1029,8 @@ export function AlbumView({
         onJump={(id) => setOpenId(id)}
         startDate={album.start_date}
         kind={album.kind}
-        canManage={Boolean(open && (isOwner || open.created_by === user.id))}
+        canEdit={Boolean(open && can(perms.edit, open.created_by === user.id))}
+        canDelete={Boolean(open && can(perms.delete, open.created_by === user.id))}
         isOwner={isOwner}
         isCover={Boolean(open && album.cover_id === open.id)}
         onClose={() => setOpenId(null)}

@@ -147,7 +147,8 @@ function Strip({ list, index, onJump }: { list: Memory[]; index: number; onJump:
 
 export function MemoryViewer({
   memory,
-  canManage,
+  canEdit,
+  canDelete,
   isOwner,
   isCover,
   onClose,
@@ -168,7 +169,8 @@ export function MemoryViewer({
   startDate?: string | null
   kind?: AlbumKind
   memory: Memory | null
-  canManage: boolean
+  canEdit: boolean
+  canDelete: boolean
   isOwner: boolean
   isCover: boolean
   onClose: () => void
@@ -431,15 +433,15 @@ export function MemoryViewer({
                         <Icon name="star" size={15} /> {isCover ? 'Es la portada' : 'Poner de portada'}
                       </button>
                     )}
-                    {canManage && (
-                      <>
-                        <button type="button" className="icon-btn" onClick={onEdit} title="Editar">
-                          <Icon name="edit" size={18} />
-                        </button>
-                        <button type="button" className="icon-btn danger" onClick={onDelete} title="Borrar">
-                          <Icon name="trash" size={18} />
-                        </button>
-                      </>
+                    {canEdit && (
+                      <button type="button" className="icon-btn" onClick={onEdit} title="Editar">
+                        <Icon name="edit" size={18} />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button type="button" className="icon-btn danger" onClick={onDelete} title="Borrar">
+                        <Icon name="trash" size={18} />
+                      </button>
                     )}
                   </span>
                 </div>

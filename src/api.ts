@@ -5,6 +5,7 @@ import type {
   AlbumSummary,
   InviteInfo,
   MediaKind,
+  Perms,
   Memory,
   Role,
   SessionUser,
@@ -128,6 +129,12 @@ export const removeMember = (albumId: string, userId: string | 'me') =>
 export const setMemberRole = (albumId: string, userId: string, role: 'partner' | 'family' | 'friend') =>
   request<void>(`/albums/${albumId}/members/${userId}`, json('PATCH', { role }))
 
+export const setMemberPerms = (albumId: string, userId: string, perms: Perms) =>
+  request<void>(`/albums/${albumId}/members/${userId}`, json('PATCH', { perms }))
+
+export const setInvitePerms = (albumId: string, perms: Perms) =>
+  request<Perms>(`/albums/${albumId}/invite/perms`, json('PUT', perms))
+
 /* Recuerdos */
 
 export const listMemories = (albumId: string) => request<Memory[]>(`/albums/${albumId}/memories`)
@@ -204,7 +211,9 @@ export function sendMemory(
         /* vacío */
       }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data as Memory)
-      else reject(new ApiError(xhr.status, data.error || `Error ${xhr.status}`))
+      else if (xhr.status === 413)
+        reject(new ApiError(413, "El archivo es muy pesado para subirlo (máx. ~4 MB). Prueba con un video más corto o una foto más ligera."))
+      else reject(new ApiError(xhr.status, data.error || `No se pudo guardar (error ${xhr.status})`))
     }
     xhr.onerror = () => reject(new ApiError(0, 'Se perdió la conexión al subir'))
     xhr.send(form)

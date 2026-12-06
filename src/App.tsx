@@ -3,14 +3,18 @@ import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } 
 import { acceptInvite, getToken, listAlbums, me, peekInvite, setToken } from './api'
 import { Background } from './Background'
 import { AlbumsHome } from './components/AlbumsHome'
-import { AlbumView, type AlbumViewMode } from './components/AlbumView'
+import { AlbumView, prefetchAlbum, type AlbumViewMode } from './components/AlbumView'
 import { AuthScreen } from './components/AuthScreen'
 import { Profile } from './components/Profile'
 import { SettingsMenu, type SettingsAction } from './components/SettingsMenu'
+import { PeoplePanel, type PeopleTab } from './components/PeoplePanel'
 import { Avatar, Icon, Spinner, ToastProvider, Tilt, useToast } from './components/ui'
 import { TabIcon } from './components/TabIcons'
 import { avatarPath, COLORS, ROLE_LABEL } from './lib'
 import type { AlbumColor, AlbumSummary, InviteInfo, Role, SessionUser } from './types'
+import { MOBILE_BUILD, useMobileUi } from './mobile'
+import { getUnread, startNotifications, subscribeUnread } from './notify'
+import { useSyncExternalStore } from 'react'
 
 const ALBUM_VIEWS = [
   ['gallery', 'grid', 'Galería'],
@@ -64,7 +68,9 @@ function InviteAccept({
               <p className="eyebrow">Hola {user.name.split(' ')[0]}, {invite.owner_name} te invitó a</p>
               <h1 className="display">{invite.name}</h1>
               <p className="muted">
-                {invite.memory_count} recuerdos · {invite.member_count} personas
+                {invite.scope === 'all'
+                  ? `${invite.album_count ?? 0} álbumes · ${invite.memory_count} recuerdos · también los que cree después`
+                  : `${invite.memory_count} recuerdos · ${invite.member_count} personas`}
               </p>
               <div className="role-pick">
                 <small>¿Qué eres para {invite.owner_name}?</small>
@@ -97,7 +103,7 @@ function InviteAccept({
                   }
                 }}
               >
-                {busy ? <span className="spinner spinner-sm" /> : 'Unirme al álbum'}
+                {busy ? <span className="spinner spinner-sm" /> : invite.scope === 'all' ? 'Ver todo su contenido' : 'Unirme al álbum'}
               </button>
               <button type="button" className="btn btn-ghost btn-block" onClick={() => onDone(null)}>
                 Ahora no
@@ -129,6 +135,7 @@ function Shell() {
   const [invite, setInvite] = useState<InviteInfo | null>(null)
   const [tint, setTint] = useState<AlbumColor | null>(null)
   const [nonce, setNonce] = useState(0)
+  const [peoplePanel, setPeoplePanel] = useState<PeopleTab | null>(null)
   const [albumView, setAlbumView] = useState<AlbumViewMode>('gallery')
   const [albumQuery, setAlbumQuery] = useState('')
   const [albumChrome, setAlbumChrome] = useState<{ kind: string; show: boolean } | null>(null)
@@ -205,6 +212,26 @@ function Shell() {
     if (!albumId) setAlbumChrome(null)
   }, [albumId])
 
+  // App móvil: notificaciones en tiempo real de los álbumes compartidos
+  const notifToast = useToast()
+  const mobileUi = useMobileUi()
+  // celular: los álbumes se cargan en segundo plano para que abrirlos sea instantáneo
+  useEffect(() => {
+    if (!mobileUi || !albums?.length) return
+    const t = window.setTimeout(() => albums.slice(0, 8).forEach((a) => prefetchAlbum(a.id)), 600)
+    return () => clearTimeout(t)
+  }, [mobileUi, albums])
+  const unread = useSyncExternalStore(subscribeUnread, getUnread)
+  const userId = user?.id
+  useEffect(() => {
+    if (!userId || !MOBILE_BUILD) return
+    return startNotifications(
+      userId,
+      (id) => navigate({ name: 'album', id }),
+      (text) => notifToast(text),
+    )
+  }, [userId, navigate, notifToast])
+
   function logout() {
     setToken(null)
     setUser(null)
@@ -218,6 +245,8 @@ function Shell() {
     else if (a.type === 'profile') navigate({ name: 'profile' })
     else if (a.type === 'password') navigate({ name: 'profile', password: true })
     else if (a.type === 'new-album') navigate({ name: 'home', create: true })
+    else if (a.type === 'invite-all') setPeoplePanel('invite')
+    else if (a.type === 'people') setPeoplePanel('people')
     else navigate({ name: 'album', id: a.albumId, invite: true })
   }
 
@@ -269,6 +298,7 @@ function Shell() {
       <AlbumView
         key={`${route.id}-${route.invite ? 'i' : ''}-${nonce}`}
         albumId={route.id}
+        preview={albums?.find((a) => a.id === route.id) ?? null}
         startInvite={route.invite}
         user={user}
         onBack={() => navigate({ name: 'home' })}
@@ -310,7 +340,17 @@ function Shell() {
 
   return (
     <>
-      <Background mode={user ? 'app' : 'login'} colors={bgColors} />
+      {mobileUi ? (
+        // En el celular: fondo de color fijo y liviano (el 3D se ve borroso y pesa en Android)
+        <div className="m-bg" aria-hidden style={{ '--mb-a': bgColors[0], '--mb-b': bgColors[1] } as CSSProperties}>
+          <i className="m-bg-orb a" />
+          <i className="m-bg-orb b" />
+          <i className="m-bg-orb c" />
+          <i className="m-bg-orb d" />
+        </div>
+      ) : (
+        <Background mode={user ? 'app' : 'login'} colors={bgColors} />
+      )}
       {user && (
         <motion.nav
           className={`topbar glass ${albumChrome?.show ? 'topbar-album' : ''}`}
@@ -331,9 +371,9 @@ function Shell() {
                     <motion.span
                       key={activeMonth}
                       className="topbar-month-text"
-                      initial={{ opacity: 0, y: 14, filter: 'blur(4px)' }}
-                      animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                      exit={{ opacity: 0, y: -14, filter: 'blur(4px)' }}
+                      initial={{ opacity: 0, y: 14 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -14 }}
                       transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
                     >
                       {activeMonth.replace(' de ', ' ')}
@@ -371,6 +411,17 @@ function Shell() {
             </div>
           )}
           <div className="topbar-right">
+            {mobileUi && (
+              <button
+                type="button"
+                className="topbar-bell"
+                onClick={() => navigate({ name: 'profile' })}
+                aria-label={unread ? `${unread} novedades` : 'Actividad'}
+              >
+                <Icon name="bell" size={19} />
+                {unread > 0 && <span className="topbar-bell-dot">{unread > 9 ? '9+' : unread}</span>}
+              </button>
+            )}
             <button
               type="button"
               className={`topbar-user ${route.name === 'profile' ? 'active' : ''}`}
@@ -393,14 +444,31 @@ function Shell() {
         <motion.div
           key={key}
           className="screen"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.35 }}
+          {...(mobileUi
+            ? // celular: la pantalla nueva sube y se enfoca; la anterior se aleja suavemente
+              {
+                initial: { opacity: 0, y: 14 },
+                animate: { opacity: 1, y: 0, transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] } },
+                exit: { opacity: 0, transition: { duration: 0.1 } },
+              }
+            : {
+                initial: { opacity: 0 },
+                animate: { opacity: 1 },
+                exit: { opacity: 0 },
+                transition: { duration: 0.35 },
+              })}
         >
           {screen}
         </motion.div>
       </AnimatePresence>
+      {user && (
+        <PeoplePanel
+          open={peoplePanel !== null}
+          start={peoplePanel ?? 'invite'}
+          onClose={() => setPeoplePanel(null)}
+          onChanged={() => void refreshAlbums()}
+        />
+      )}
     </>
   )
 }

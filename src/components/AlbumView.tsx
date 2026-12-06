@@ -1,12 +1,14 @@
 import { motion, useInView, useScroll, useSpring, useTransform } from 'framer-motion'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { deleteAlbum, deleteMemory, getAlbum, listMemories, updateAlbum } from '../api'
-import { CLIP_SECONDS, hoverEnd, hoverStart, playClip, stopClip } from '../music'
-import { avatarPath, colorVars, daysBetween, KINDS, formatDate, monthKey, useMediaUrl, useReducedMotion } from '../lib'
-import type { AlbumDetail, Memory, SessionUser } from '../types'
+import { blobUrl, deleteAlbum, deleteMemory, getAlbum, listMemories, mediaPath, updateAlbum, warmMedia } from '../api'
+import { CLIP_SECONDS, hoverEnd, hoverStart, playClip, preloadMusic, stopClip } from '../music'
+import { avatarPath, colorVars, daysBetween, elapsed, KINDS, formatDate, monthKey, nextAnniversary, todayIso, useMediaUrl, useReducedMotion } from '../lib'
+import { useMobileUi } from '../mobile'
+import type { AlbumDetail, AlbumSummary, Memory, SessionUser } from '../types'
+import { AlbumLoader } from './AlbumLoader'
 import { AlbumWizard } from './AlbumWizard'
 import { FamilyTree } from './FamilyTree'
-import { hasStory, Together } from './Together'
+import { HeartEmblem, hasStory, niceName, Ring, Together } from './Together'
 import { InvitePanel } from './InvitePanel'
 import { MemoryEditor } from './MemoryEditor'
 import { MemoryViewer } from './MemoryViewer'
@@ -32,21 +34,29 @@ function MemoryCard({
   onEdit?: () => void
 }) {
   const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
+  const mobileUi = useMobileUi()
   const [ratio, setRatio] = useState<number | null>(null)
   const shape = featured ? 'feat' : ratio === null ? 'tall' : ratio > 1.2 ? 'wide' : ratio < 0.85 ? 'tall' : 'square'
   const [y, mo, d] = memory.date.split('-').map(Number)
   const mon = new Date(y!, mo! - 1, d!).toLocaleDateString('es-MX', { month: 'short' }).replace('.', '')
+  // en el celular: un div simple con una entrada en CSS (sin observadores ni animaciones de JS por foto)
+  const Slot = mobileUi ? 'div' : motion.div
+  const anim = mobileUi
+    ? {}
+    : {
+        initial: { opacity: 0, y: 40, scale: 0.96 },
+        whileInView: { opacity: 1, y: 0, scale: 1 },
+        viewport: { once: true, margin: '-40px' },
+        transition: { type: 'spring' as const, stiffness: 110, damping: 18, delay: (index % 8) * 0.04 },
+      }
   return (
-    <motion.div
-      className={`mcard-slot ${shape}`}
-      initial={{ opacity: 0, y: 40, scale: 0.96 }}
-      whileInView={{ opacity: 1, y: 0, scale: 1 }}
-      viewport={{ once: true, margin: '-40px' }}
-      transition={{ type: 'spring', stiffness: 110, damping: 18, delay: (index % 8) * 0.04 }}
+    <Slot
+      className={`mcard-slot ${shape}${mobileUi ? ' m-in' : ''}`}
+      {...anim}
       onMouseEnter={memory.has_music ? () => hoverStart(memory.id, memory.music_start ?? 0) : undefined}
       onMouseLeave={memory.has_music ? hoverEnd : undefined}
     >
-      <Tilt className="mcard" max={featured ? 5 : 8} onClick={onOpen}>
+      <Tilt className="mcard" max={featured ? 5 : 8} onClick={onOpen} flat={mobileUi}>
         <button type="button" className="mcard-btn" aria-label={memory.title || formatDate(memory.date)}>
           <span className="mcard-media">
             {url ? (
@@ -54,6 +64,7 @@ function MemoryCard({
                 src={url}
                 alt=""
                 draggable={false}
+                decoding="async"
                 onLoad={(e) => {
                   const i = e.currentTarget
                   setRatio(i.naturalWidth / i.naturalHeight)
@@ -109,7 +120,7 @@ function MemoryCard({
           <Icon name="edit" size={15} />
         </button>
       )}
-    </motion.div>
+    </Slot>
   )
 }
 
@@ -179,6 +190,7 @@ function Carousel({
   suspended: boolean
 }) {
   const reduced = useReducedMotion()
+  const mobileUi = useMobileUi()
   const idsKey = source.map((m) => m.id).join(',')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const memories = useMemo(() => shuffle(source), [idsKey])
@@ -264,6 +276,38 @@ function Carousel({
     return () => clearTimeout(t)
   }, [current.id, current.has_music, current.music_start, suspended])
   useEffect(() => () => stopClip('carousel', 900), [])
+  // Precarga las fotos del carrusel (de la más cercana a la más lejana) y las deja
+  // decodificadas: al avanzar o saltar, la foto ya está lista y no aparece en blanco.
+  const warmed = useRef(new Set<string>())
+  useEffect(() => {
+    let alive = true
+    const order = Array.from({ length: n }, (_, k) => memories[(active + (k % 2 ? (k + 1) / 2 : -k / 2) + n * 4) % n]!)
+      .filter((m, i, arr) => m.has_thumb && !warmed.current.has(m.id) && arr.indexOf(m) === i)
+    let next = 0
+    const worker = async () => {
+      while (alive && next < order.length) {
+        const m = order[next++]!
+        warmed.current.add(m.id)
+        const url = await blobUrl(mediaPath(m.id, 'thumb'))
+        if (url) {
+          const img = new Image()
+          img.src = url
+          await img.decode().catch(() => {})
+          if (img.naturalWidth && !photoRatio.has(m.id)) photoRatio.set(m.id, img.naturalWidth / img.naturalHeight)
+        }
+      }
+    }
+    const t = window.setTimeout(() => void Promise.all([worker(), worker(), worker()]), 150)
+    return () => {
+      alive = false
+      clearTimeout(t)
+    }
+  }, [active, memories, n])
+
+  useEffect(() => {
+    const near = [memories[(active + 1) % n], memories[(active - 1 + n) % n]]
+    preloadMusic(near.map((m) => (m?.has_music ? m.id : null)))
+  }, [active, memories, n])
   const ambient = useMediaUrl(current.id, 'thumb', current.has_thumb)
   const reach = n >= 7 ? 3 : Math.floor((n - 1) / 2) + (n % 2 === 0 && n > 1 ? 1 : 0)
   // La foto activa horizontal se muestra en una tarjeta más ancha (y las vecinas se apartan)
@@ -355,6 +399,17 @@ function Carousel({
         </div>
       </div>
 
+      {mobileUi ? (
+        <MobileCarouselInfo
+          memories={memories}
+          active={active}
+          playing={playing}
+          onGo={go}
+          onToggle={() => setPlaying((v) => !v)}
+          onSurprise={surpriseMe}
+          onOpen={() => onOpen(current.id)}
+        />
+      ) : (
       <div className="cflow-info glass">
         <div className="cflow-text">
           <span className="cflow-count">
@@ -427,7 +482,117 @@ function Carousel({
           ))}
         </div>
       </div>
+      )}
     </section>
+  )
+}
+
+function StripThumb({ memory }: { memory: Memory }) {
+  const url = useMediaUrl(memory.id, 'thumb', memory.has_thumb)
+  return url ? <img src={url} alt="" draggable={false} /> : <span className="thumb-empty" />
+}
+
+/** App móvil: panel del carrusel tipo reproductor (fecha, canción, tira de fotos y controles) */
+function MobileCarouselInfo({
+  memories,
+  active,
+  playing,
+  onGo,
+  onToggle,
+  onSurprise,
+  onOpen,
+}: {
+  memories: Memory[]
+  active: number
+  playing: boolean
+  onGo: (dir: number) => void
+  onToggle: () => void
+  onSurprise: () => void
+  onOpen: () => void
+}) {
+  const n = memories.length
+  const current = memories[active]!
+  // tira de 7 miniaturas con la actual al centro
+  const span = Math.min(n, 7)
+  const half = Math.floor(span / 2)
+  const strip = Array.from({ length: span }, (_, i) => {
+    const d = i - half
+    return { d, m: memories[(((active + d) % n) + n) % n]! }
+  })
+  return (
+    <div className="mc-info glass">
+      <div className="mc-top">
+        <span className="mc-count">
+          {active + 1}
+          <small> / {n}</small>
+        </span>
+        <span className="mc-date">
+          <Icon name="calendar" size={12} /> {formatDate(current.date)}
+        </span>
+        {current.has_music && playing && (
+          <span className="mc-eq" aria-label="Sonando">
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
+      </div>
+      <motion.div
+        key={current.id}
+        className="mc-body"
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+      >
+        <h3>{current.title || 'Un momento nuestro'}</h3>
+        {current.note && <p className="mc-note">{current.note}</p>}
+        {(current.location || current.music_title) && (
+          <div className="mc-chips">
+            {current.location && (
+              <span>
+                <Icon name="pin" size={11} /> {current.location}
+              </span>
+            )}
+            {current.music_title && (
+              <span className="mc-chip-music">
+                <Icon name="music" size={11} /> {current.music_title}
+              </span>
+            )}
+          </div>
+        )}
+      </motion.div>
+      <div className="mc-strip" style={{ '--span': span } as React.CSSProperties}>
+        {strip.map(({ d, m }) => (
+          <button
+            key={`${d}-${m.id}`}
+            type="button"
+            className={`mc-thumb ${d === 0 ? 'on' : ''}`}
+            onClick={() => (d === 0 ? onOpen() : onGo(d))}
+            aria-label={d === 0 ? 'Abrir recuerdo' : `Ir a ${m.title || 'recuerdo'}`}
+          >
+            <StripThumb memory={m} />
+          </button>
+        ))}
+      </div>
+      <div className="mc-controls">
+        <button type="button" className="mc-btn" onClick={onSurprise} aria-label="Sorpréndeme">
+          <Icon name="sparkle" size={17} />
+        </button>
+        <button type="button" className="mc-btn" onClick={() => onGo(-1)} aria-label="Anterior">
+          <Icon name="back" size={18} />
+        </button>
+        <button type="button" className="mc-btn mc-play" onClick={onToggle} aria-label={playing ? 'Pausar' : 'Reproducir'}>
+          <Icon name={playing ? 'pause' : 'play'} size={20} />
+        </button>
+        <button type="button" className="mc-btn" onClick={() => onGo(1)} aria-label="Siguiente">
+          <Icon name="next" size={18} />
+        </button>
+        <button type="button" className="mc-btn" onClick={onOpen} aria-label="Abrir recuerdo">
+          <Icon name="eye" size={17} />
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -688,6 +853,34 @@ function Timeline({
 
 /* ───────── Vista del álbum ───────── */
 
+/* Álbumes ya vistos (o precargados) quedan en memoria: al entrar se muestran al instante
+   y los datos frescos del servidor llegan en segundo plano. */
+const albumCache = new Map<string, { album: AlbumDetail; memories: Memory[] }>()
+const albumInflight = new Map<string, Promise<[AlbumDetail, Memory[]]>>()
+
+function fetchAlbum(id: string) {
+  const running = albumInflight.get(id)
+  if (running) return running
+  const p = Promise.all([getAlbum(id), listMemories(id)])
+    .then((r) => {
+      albumCache.set(id, { album: r[0], memories: r[1] })
+      return r
+    })
+    .finally(() => albumInflight.delete(id))
+  albumInflight.set(id, p)
+  return p
+}
+
+/** Trae un álbum antes de que la persona lo abra (y las miniaturas de sus primeras fotos). */
+export function prefetchAlbum(id: string) {
+  if (albumCache.has(id) || albumInflight.has(id)) return
+  void fetchAlbum(id)
+    .then(([, mems]) => {
+      for (const m of mems.slice(0, 12)) if (m.has_thumb) void warmMedia(mediaPath(m.id, 'thumb'))
+    })
+    .catch(() => {})
+}
+
 export function AlbumView({
   albumId,
   user,
@@ -699,7 +892,9 @@ export function AlbumView({
   query,
   onChrome,
   onActiveMonth,
+  preview,
 }: {
+  preview?: AlbumSummary | null
   startInvite?: boolean
   albumId: string
   user: SessionUser
@@ -712,8 +907,26 @@ export function AlbumView({
   onActiveMonth: (month: string | null) => void
 }) {
   const toast = useToast()
-  const [album, setAlbum] = useState<AlbumDetail | null>(null)
-  const [memories, setMemories] = useState<Memory[] | null>(null)
+  const mobileUi = useMobileUi()
+  const [album, setAlbum] = useState<AlbumDetail | null>(() => albumCache.get(albumId)?.album ?? null)
+  const [memories, setMemories] = useState<Memory[] | null>(() => albumCache.get(albumId)?.memories ?? null)
+  // Descarga en segundo plano las fotos completas del álbum (quedan guardadas en el teléfono):
+  // al abrir una, se ve nítida de inmediato en vez de la versión borrosa mientras carga.
+  const photosWarm = memories?.map((m) => (m.has_photo && !m.has_video ? m.id : '')).join(',') ?? ''
+  useEffect(() => {
+    if (!photosWarm) return
+    const ids = photosWarm.split(',').filter(Boolean).slice(0, 40)
+    let alive = true
+    let next = 0
+    const worker = async () => {
+      while (alive && next < ids.length) await warmMedia(mediaPath(ids[next++]!, 'photo'))
+    }
+    const t = window.setTimeout(() => void Promise.all([worker(), worker()]), 900)
+    return () => {
+      alive = false
+      clearTimeout(t)
+    }
+  }, [photosWarm])
   const [error, setError] = useState<string | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ memory: Memory | null } | null>(null)
@@ -744,7 +957,7 @@ export function AlbumView({
 
   const load = useCallback(async () => {
     try {
-      const [a, m] = await Promise.all([getAlbum(albumId), listMemories(albumId)])
+      const [a, m] = await fetchAlbum(albumId)
       setAlbum(a)
       setMemories(m)
       onColor(a.color)
@@ -766,14 +979,24 @@ export function AlbumView({
     )
   }, [memories, query])
 
+  // Celular: la galería se arma por tandas (primero lo que se ve, el resto sin congelar la pantalla)
+  const [shown, setShown] = useState(() => (mobileUi ? 14 : Infinity))
+  useEffect(() => {
+    if (!mobileUi || view !== 'gallery' || shown >= filtered.length) return
+    const ric = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 60))
+    const cancel = window.cancelIdleCallback ?? clearTimeout
+    const id = ric(() => setShown((n) => n + 12), { timeout: 250 })
+    return () => cancel(id)
+  }, [mobileUi, view, shown, filtered.length])
+
   const groups = useMemo(() => {
     const map = new Map<string, Memory[]>()
-    for (const m of filtered) {
+    for (const m of filtered.slice(0, shown)) {
       const k = monthKey(m.date)
       map.set(k, [...(map.get(k) ?? []), m])
     }
     return [...map.entries()]
-  }, [filtered])
+  }, [filtered, shown])
 
   const chrono = useMemo(() => [...filtered].reverse(), [filtered])
   const order = view === 'timeline' ? chrono : filtered
@@ -804,9 +1027,19 @@ export function AlbumView({
       onActiveMonth(next)
     }
     sync()
-    window.addEventListener('scroll', sync, { passive: true })
+    // una sola medición por cuadro (no en cada evento de scroll)
+    let raf = 0
+    const onScroll = () => {
+      if (raf) return
+      raf = requestAnimationFrame(() => {
+        raf = 0
+        sync()
+      })
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
     return () => {
-      window.removeEventListener('scroll', sync)
+      cancelAnimationFrame(raf)
+      window.removeEventListener('scroll', onScroll)
       pinnedMonth.current = null
       onActiveMonth(null)
     }
@@ -825,7 +1058,7 @@ export function AlbumView({
       </main>
     )
   }
-  if (!album || !memories) return <Spinner label="Abriendo álbum…" />
+  if (!album || !memories) return mobileUi ? <AlbumLoader preview={preview} /> : <Spinner label="Abriendo álbum…" />
 
   const isOwner = album.role === 'owner'
   const perms = album.my_perms ?? (isOwner ? { upload: true, edit: 'all', delete: 'all' } : { upload: true, edit: 'own', delete: 'own' })
@@ -928,7 +1161,12 @@ export function AlbumView({
 
   return (
     <main className={`page album-page view-${view}`} style={colorVars(album.color)}>
-      {hasStory(album) ? (
+      {mobileUi ? (
+        // en el teléfono las pestañas ya están arriba: la cabecera solo va en la galería (y el árbol)
+        view === 'gallery' || view === 'tree' ? (
+          <MobileAlbumHead album={album} back={heroBack} actions={heroActions} full={view === 'gallery'} />
+        ) : null
+      ) : hasStory(album) ? (
         <Together album={album} top={heroBack} actions={heroActions} stats={heroStats} />
       ) : (
         <motion.header
@@ -1006,7 +1244,37 @@ export function AlbumView({
         <Timeline memories={chrono} startDate={album.start_date} onOpen={setOpenId} />
       )}
 
-      {(view === 'gallery' || view === 'timeline') && memories.length > 0 && perms.upload && (
+      {mobileUi && (
+        <div className="m-dock">
+          <motion.button
+            type="button"
+            className="m-dock-albums"
+            onClick={onBack}
+            aria-label="Volver a mis álbumes"
+            initial={{ scale: 0, y: 20 }}
+            animate={{ scale: 1, y: 0 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ type: 'spring', stiffness: 260, damping: 18, delay: 0.3 }}
+          >
+            <Icon name="book" size={21} />
+          </motion.button>
+          {view !== 'tree' && view !== 'map' && view !== 'carousel' && memories.length > 0 && perms.upload && (
+            <motion.button
+              type="button"
+              className="m-dock-add"
+              onClick={() => setEditor({ memory: null })}
+              aria-label="Añadir recuerdo"
+              initial={{ scale: 0, rotate: -90 }}
+              animate={{ scale: 1, rotate: 0 }}
+              whileTap={{ scale: 0.92 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 18, delay: 0.4 }}
+            >
+              <Icon name="plus" size={24} />
+            </motion.button>
+          )}
+        </div>
+      )}
+      {!mobileUi && (view === 'gallery' || view === 'timeline') && memories.length > 0 && perms.upload && (
       <motion.button
         type="button"
         className="fab"
@@ -1029,6 +1297,7 @@ export function AlbumView({
         onJump={(id) => setOpenId(id)}
         startDate={album.start_date}
         kind={album.kind}
+        color={album.color}
         canEdit={Boolean(open && can(perms.edit, open.created_by === user.id))}
         canDelete={Boolean(open && can(perms.delete, open.created_by === user.id))}
         isOwner={isOwner}
@@ -1107,3 +1376,144 @@ export function AlbumView({
   )
 }
 
+
+/** App móvil: cabecera del álbum con quiénes son, el tiempo juntos en vivo y los datos de su historia */
+function MobileAlbumHead({
+  album,
+  back,
+  actions,
+  full,
+}: {
+  album: AlbumDetail
+  back: React.ReactNode
+  actions: React.ReactNode
+  full: boolean
+}) {
+  const k = KINDS[album.kind]
+  const d = album.details ?? {}
+  const start = album.start_date
+  const started = Boolean(start && start <= todayIso() && album.kind !== 'other')
+  const couple = album.kind === 'couple' && Boolean(d.partner_a || d.partner_b)
+  const who =
+    album.kind === 'family' && d.surname
+      ? `Familia ${d.surname}`
+      : album.kind === 'friends' && d.group_name
+        ? d.group_name
+        : null
+  const sinceLabel = album.kind === 'couple' ? 'Juntos desde' : album.kind === 'friends' ? 'Amigos desde' : 'Desde'
+  const facts: { icon: string; label: string; value: string }[] = []
+  if (start) facts.push({ icon: 'calendar', label: started ? sinceLabel : 'Empieza', value: formatDate(start) })
+  if (d.nickname) facts.push({ icon: 'sparkle', label: 'De cariño', value: d.nickname })
+  if (d.first_place) facts.push({ icon: 'pin', label: album.kind === 'couple' ? 'Primera cita' : 'Se conocieron en', value: d.first_place })
+  if (d.our_song) facts.push({ icon: 'music', label: 'Nuestra canción', value: d.our_song })
+  if (d.origin) facts.push({ icon: 'pin', label: 'De dónde somos', value: d.origin })
+  facts.push({ icon: 'image', label: 'Recuerdos', value: album.memory_count.toLocaleString('es-MX') })
+  const quote = d.how_met || d.motto
+
+  return (
+    <header className={`m-ahead glass ${full ? 'is-full' : ''}`}>
+      <div className="m-ahead-row">
+        {back}
+        {actions}
+      </div>
+      {full && (
+        <>
+          <div className="m-id">
+            {couple ? <HeartEmblem a={d.partner_a} b={d.partner_b} /> : (
+              <span className="m-id-icon">
+                <Icon name={k.icon} size={26} />
+              </span>
+            )}
+            <div className="m-id-text">
+              <span className="m-ahead-kind">
+                <Icon name={k.icon} size={11} /> {k.label}
+              </span>
+              {couple && (
+                <p className="m-id-names">
+                  <span>{niceName(d.partner_a) || '—'}</span>
+                  <em>&amp;</em>
+                  <span>{niceName(d.partner_b) || '—'}</span>
+                </p>
+              )}
+              <strong className="m-ahead-name">{album.name}</strong>
+              {who && <small className="m-id-who">{who}</small>}
+            </div>
+          </div>
+          {started && <TogetherClock start={start!} kind={album.kind} label={k.togetherLabel} />}
+          <ul className="m-facts">
+            {facts.map((f) => (
+              <li key={f.label}>
+                <span className="m-fact-icon">
+                  <Icon name={f.icon} size={12} />
+                </span>
+                <span>
+                  <small>{f.label}</small>
+                  <b>{f.value}</b>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {quote && (
+            <blockquote className="m-quote">
+              <Icon name="quote" size={13} /> {quote}
+            </blockquote>
+          )}
+        </>
+      )}
+    </header>
+  )
+}
+
+/** Tiempo juntos en vivo: total de días, desglose, reloj y cuenta para el próximo aniversario */
+function TogetherClock({ start, kind, label }: { start: string; kind: AlbumDetail['kind']; label: string }) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const e = elapsed(start, now)
+  const anniv = nextAnniversary(start, now)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const parts = [
+    e.years > 0 && `${e.years} ${e.years === 1 ? 'año' : 'años'}`,
+    e.months > 0 && `${e.months} ${e.months === 1 ? 'mes' : 'meses'}`,
+    `${e.days} ${e.days === 1 ? 'día' : 'días'}`,
+  ].filter(Boolean)
+  const annivWord = kind === 'couple' ? 'aniversario' : kind === 'friends' ? 'año de amistad' : 'año juntos'
+  return (
+    <div className="m-clock">
+      <div className="m-clock-main">
+        <span className="m-clock-label">
+          <i className="m-live" /> Tiempo {label}
+        </span>
+        <span className="m-clock-total">
+          <b>{e.totalDays.toLocaleString('es-MX')}</b> {e.totalDays === 1 ? 'día' : 'días'}
+        </span>
+        <span className="m-clock-parts">{parts.join(' · ')}</span>
+        <span className="m-clock-time" aria-label="horas, minutos y segundos">
+          {[pad(e.hours), pad(e.minutes), pad(e.seconds)].map((v, i) => (
+            <span key={i}>
+              <b>{v}</b>
+              <small>{['h', 'min', 's'][i]}</small>
+            </span>
+          ))}
+        </span>
+      </div>
+      <div className="m-clock-anniv">
+        <Ring fraction={1 - anniv.daysLeft / 365} size={86} stroke={8}>
+          {anniv.daysLeft === 0 ? (
+            <strong className="orb-days">🎉</strong>
+          ) : (
+            <>
+              <strong className="orb-days">{anniv.daysLeft}</strong>
+              <small className="orb-unit">{anniv.daysLeft === 1 ? 'día' : 'días'}</small>
+            </>
+          )}
+        </Ring>
+        <small>
+          {anniv.daysLeft === 0 ? `¡Hoy cumplen ${anniv.number}!` : `para su ${anniv.number}.º ${annivWord}`}
+        </small>
+      </div>
+    </div>
+  )
+}

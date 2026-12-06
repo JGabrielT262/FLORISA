@@ -122,6 +122,9 @@ export type Memory = {
 }
 
 export type InviteInfo = {
+  /** 'all' = enlace para ver todo el contenido de quien invita */
+  scope?: 'all'
+  album_count?: number
   name: string
   color: AlbumColor
   kind: AlbumKind
@@ -130,4 +133,46 @@ export type InviteInfo = {
   memory_count: number
 }
 
+/** Alguien que ve mis álbumes: si tiene acceso a todo y en qué álbumes está, con sus permisos */
+export type Person = {
+  id: string
+  name: string
+  has_avatar: boolean
+  avatar_v: number
+  has_all: boolean
+  all_perms: Perms | null
+  albums: { album_id: string; name: string; color: AlbumColor; kind: AlbumKind; role: Role; perms: Perms; joined_at: string }[]
+}
+
 export type MediaKind = 'photo' | 'video' | 'music' | 'thumb'
+
+export type ActivityKind = 'login' | 'open_app' | 'open_album' | 'view_memory' | 'upload' | 'edit' | 'delete' | 'join'
+
+/** Recuerdo de años anteriores en la misma fecha ("Un día como hoy") */
+export type OnThisDayItem = {
+  id: string
+  title: string
+  date: string
+  album_id: string
+  album_name: string
+  album_color: AlbumColor
+  has_video: boolean
+  offset_days: number
+  years_ago: number
+}
+
+export type ActivityItem = {
+  id: string
+  kind: ActivityKind
+  created_at: string
+  meta: { title?: string; video?: boolean }
+  album_id: string | null
+  memory_id: string | null
+  user_id: string
+  user_name: string
+  has_avatar: boolean
+  avatar_v: number
+  album_name: string | null
+  album_color: AlbumColor | null
+  memory_exists: boolean
+}

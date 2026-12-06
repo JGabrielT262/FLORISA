@@ -1,3 +1,4 @@
+import { useMobileUi } from '../mobile'
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion'
 import {
   createContext,
@@ -21,7 +22,10 @@ export function Tilt({
   style,
   onClick,
   glare = true,
+  flat = false,
 }: {
+  /** sin inclinación 3D (celular): un div normal, sin capas ni cálculos al tocar o deslizar */
+  flat?: boolean
   children: ReactNode
   className?: string
   max?: number
@@ -30,6 +34,7 @@ export function Tilt({
   glare?: boolean
 }) {
   const reduced = useReducedMotion()
+  const mobileUi = useMobileUi()
   const ref = useRef<HTMLDivElement>(null)
   const px = useMotionValue(0.5)
   const py = useMotionValue(0.5)
@@ -39,6 +44,13 @@ export function Tilt({
   const rotateX = useTransform(sy, [0, 1], [max, -max])
   const glareX = useTransform(sx, (v) => `${v * 100}%`)
   const glareY = useTransform(sy, (v) => `${v * 100}%`)
+
+  if (flat || mobileUi)
+    return (
+      <div className={`tilt-flat ${className}`} style={style} onClick={onClick}>
+        {children}
+      </div>
+    )
 
   return (
     <motion.div
@@ -232,6 +244,11 @@ const PATHS: Record<string, string> = {
   clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
   flag: 'M5 21V4m0 0h11l-2 4 2 4H5',
   quote: 'M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6',
+  bell: 'M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 21a2.2 2.2 0 004 0',
+  book: 'M4 5.5A2.5 2.5 0 016.5 3H20v15H6.5A2.5 2.5 0 004 20.5v-15zM4 20.5A2.5 2.5 0 006.5 23H20v-5M9 8h7M9 11.5h5',
+  download: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
+  whatsapp: 'M4 20l1.3-4A8 8 0 1112 20a8 8 0 01-3.9-1L4 20zM9 8.5c0 3.5 3 6.5 6.5 6.5l1-1.6-2-1-1 .8a4.5 4.5 0 01-2.7-2.7l.8-1-1-2L9 8.5z',
+  login: 'M9 4H6a2 2 0 00-2 2v12a2 2 0 002 2h3M14 16l4-4-4-4M18 12H8',
 }
 
 export function Icon({ name, size = 20 }: { name: keyof typeof PATHS | string; size?: number }) {

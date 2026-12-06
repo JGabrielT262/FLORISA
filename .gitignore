@@ -25,3 +25,7 @@ uploads
 *.sln
 *.sw?
 _respaldo_v1
+
+# Firebase (app móvil)
+android/app/google-services.json
+*firebase-adminsdk*.json

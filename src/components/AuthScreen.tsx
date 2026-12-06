@@ -121,8 +121,16 @@ export function AuthScreen({
                   <small>{invite.owner_name} te invitó a</small>
                   <strong>“{invite.name}”</strong>
                   <small>
-                    {invite.memory_count} recuerdos · {invite.member_count}{' '}
-                    {invite.member_count === 1 ? 'persona' : 'personas'}
+                    {invite.scope === 'all' ? (
+                      <>
+                        {invite.album_count ?? 0} álbumes · {invite.memory_count} recuerdos
+                      </>
+                    ) : (
+                      <>
+                        {invite.memory_count} recuerdos · {invite.member_count}{' '}
+                        {invite.member_count === 1 ? 'persona' : 'personas'}
+                      </>
+                    )}
                   </small>
                 </div>
               </div>

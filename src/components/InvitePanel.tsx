@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { regenerateInvite, removeMember, setInvitePerms, setMemberPerms, setMemberRole } from '../api'
 import { avatarPath, colorVars, formatDate, inviteLink, ROLE_LABEL } from '../lib'
 import type { AlbumDetail, Perms } from '../types'
+import { PeoplePanel } from './PeoplePanel'
 import { PermsEditor, permsSummary } from './PermsEditor'
 import { Avatar, Icon, Modal, useToast } from './ui'
 
@@ -31,6 +32,7 @@ export function InvitePanel({
   const [busy, setBusy] = useState<string | null>(null)
   const isOwner = album.role === 'owner'
   const [openPerms, setOpenPerms] = useState<string | null>(null)
+  const [everything, setEverything] = useState<'invite' | 'people' | null>(null)
   const [invitePerms, setInvitePermsState] = useState<Perms>(album.invite_perms ?? DEFAULT_PERMS)
   const [memberPerms, setMemberPermsState] = useState<Record<string, Perms>>({})
   useEffect(() => {
@@ -198,6 +200,17 @@ export function InvitePanel({
           </>
         )}
 
+        {isOwner && (
+          <div className="invite-more">
+            <button type="button" className="btn btn-glass btn-sm" onClick={() => setEverything('invite')}>
+              <Icon name="infinity" size={15} /> Invitar a todo mi contenido
+            </button>
+            <button type="button" className="btn btn-glass btn-sm" onClick={() => setEverything('people')}>
+              <Icon name="users" size={15} /> Personas de todos mis álbumes
+            </button>
+          </div>
+        )}
+
         <h3 className="section-title small">
           {album.members.length} {album.members.length === 1 ? 'persona' : 'personas'}
         </h3>
@@ -287,6 +300,12 @@ export function InvitePanel({
           </button>
         )}
       </div>
+      <PeoplePanel
+        open={everything !== null}
+        start={everything ?? 'invite'}
+        onClose={() => setEverything(null)}
+        onChanged={onChanged}
+      />
     </Modal>
   )
 }

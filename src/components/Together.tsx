@@ -59,7 +59,7 @@ function Unit({ value, label, i }: { value: number; label: string; i: number }) 
   )
 }
 
-function Ring({ fraction, size, stroke, children }: { fraction: number; size: number; stroke: number; children: ReactNode }) {
+export function Ring({ fraction, size, stroke, children }: { fraction: number; size: number; stroke: number; children: ReactNode }) {
   const r = 50 - stroke / 2 - 2
   const c = 2 * Math.PI * r
   const gid = `rg${useId().replace(/[^a-zA-Z0-9]/g, '')}`
@@ -92,13 +92,13 @@ function Ring({ fraction, size, stroke, children }: { fraction: number; size: nu
 }
 
 /** “JESUS TOVAR” → “Jesus Tovar” (solo si viene todo en mayúsculas) */
-function niceName(name?: string) {
+export function niceName(name?: string) {
   const n = (name ?? '').trim()
   if (!n || n !== n.toUpperCase()) return n
   return n.toLowerCase().replace(/(^|\s)(\p{L})/gu, (_, sp: string, c: string) => sp + c.toUpperCase())
 }
 
-function HeartEmblem({ a, b }: { a?: string; b?: string }) {
+export function HeartEmblem({ a, b }: { a?: string; b?: string }) {
   const gid = `he${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   return (
     <div className="emblem" aria-hidden="true">

@@ -1,4 +1,7 @@
 import type {
+  ActivityItem,
+  OnThisDayItem,
+  Person,
   AlbumDetail,
   FamilyMember,
   UserStats,
@@ -12,6 +15,9 @@ import type {
 } from './types'
 
 const TOKEN_KEY = 'florisa-token'
+
+/** En el APK no hay proxy: las llamadas van al servidor publicado (VITE_API_URL). En la web queda vacío. */
+export const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY)
@@ -40,7 +46,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   let res: Response
   try {
-    res = await fetch(`/api${path}`, { ...init, headers })
+    res = await fetch(`${API_BASE}/api${path}`, { ...init, headers })
   } catch {
     throw new ApiError(0, 'No hay conexión con el servidor')
   }
@@ -79,6 +85,37 @@ export const login = (body: { email: string; password: string; inviteCode?: stri
   request<AuthPayload>('/auth/login', json('POST', body))
 
 export const me = () => request<{ user: SessionUser }>('/me')
+
+/* Historial y notificaciones */
+
+export const listActivity = (q: { since?: string; before?: string; limit?: number } = {}) => {
+  const p = new URLSearchParams()
+  if (q.since) p.set('since', q.since)
+  if (q.before) p.set('before', q.before)
+  if (q.limit) p.set('limit', String(q.limit))
+  return request<ActivityItem[]>(`/activity?${p}`)
+}
+
+/** Recuerdos de "un día como hoy" desde `from` (fecha local AAAA-MM-DD) y los `days` días siguientes */
+export const onThisDay = (from: string, days = 1) =>
+  request<OnThisDayItem[]>(`/memories/on-this-day?from=${from}&days=${days}`)
+
+/** Deja constancia de que viste un recuerdo (para el historial de quienes comparten el álbum) */
+export const markSeen = (memoryId: string) => request<void>(`/memories/${memoryId}/seen`, json('POST')).catch(() => {})
+
+export const savePushToken = (token: string, platform = 'android') =>
+  request<void>('/push/token', json('POST', { token, platform }))
+
+/* Compartir todo mi contenido y administrar a las personas */
+
+export const getShareAll = () => request<{ code: string; perms: Perms }>('/me/share')
+export const regenerateShareAll = () => request<{ code: string; perms: Perms }>('/me/share/regenerate', json('POST'))
+export const setShareAllPerms = (perms: Perms) => request<Perms>('/me/share/perms', json('PUT', perms))
+export const listPeople = () => request<Person[]>('/me/people')
+export const setPersonPerms = (userId: string, perms: Perms, albumId?: string) =>
+  request<void>(`/me/people/${userId}`, json('PATCH', { perms, albumId }))
+export const removePerson = (userId: string, albumId?: string) =>
+  request<void>(`/me/people/${userId}${albumId ? `?albumId=${albumId}` : ''}`, json('DELETE'))
 
 /* Invitaciones */
 
@@ -145,10 +182,110 @@ export const deleteMemory = (id: string) => request<void>(`/memories/${id}`, jso
 /* Archivos (con caché en memoria para no descargarlos dos veces) */
 
 const blobCache = new Map<string, Promise<string | null>>()
+/** URLs ya listas: permiten mostrar la foto en el primer cuadro, sin pasar por la versión borrosa */
+const ready = new Map<string, string>()
+
+/** La URL local de un archivo si ya está descargado (o null), sin esperar. */
+export function peekBlobUrl(path: string) {
+  return ready.get(path) ?? null
+}
 
 function clearMediaCache() {
   for (const p of blobCache.values()) p.then((u) => u && URL.revokeObjectURL(u))
   blobCache.clear()
+  ready.clear()
+  // al cerrar sesión, lo guardado en el teléfono también se borra
+  if (typeof caches !== 'undefined') {
+    void caches.delete(MEDIA_CACHE).catch(() => {})
+    void caches.delete('florisa-music-v1').catch(() => {})
+  }
+}
+
+/* Fotos, miniaturas y música guardadas en el dispositivo: cada archivo se descarga
+   una sola vez y después abre al instante, incluso al volver a abrir la app. */
+const MEDIA_CACHE = 'florisa-media-v1'
+const KEEP = /^\/memories\/[^/]+\/(photo|thumb|music)$/
+/** cada cuánto se revisa (en segundo plano) si un archivo guardado cambió */
+const RECHECK_MS = 6 * 60 * 60 * 1000
+const checked = new Set<string>()
+
+if (typeof caches !== 'undefined') void caches.delete('florisa-music-v1').catch(() => {})
+
+async function openMediaCache() {
+  try {
+    return typeof caches === 'undefined' ? null : await caches.open(MEDIA_CACHE)
+  } catch {
+    return null
+  }
+}
+
+function store(cache: Cache | null, url: string, blob: Blob) {
+  void cache
+    ?.put(url, new Response(blob, { headers: { 'Content-Type': blob.type || 'application/octet-stream', 'X-Saved-At': String(Date.now()) } }))
+    .catch(() => {})
+}
+
+/** Revisa en segundo plano si el archivo guardado cambió (sin bajarlo si es el mismo). */
+async function recheck(path: string, url: string, token: string, cache: Cache, size: number) {
+  const ctrl = new AbortController()
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal })
+    if (!res.ok) {
+      ctrl.abort()
+      if (res.status === 404) void cache.delete(url)
+      return
+    }
+    const len = Number(res.headers.get('Content-Length') || 0)
+    if (len && len === size) {
+      ctrl.abort()
+      store(cache, url, (await cache.match(url).then((r) => r?.blob())) ?? new Blob())
+      return
+    }
+    const blob = await res.blob()
+    store(cache, url, blob)
+    if (blob.size !== size) {
+      blobCache.delete(path) // la próxima vez se ve la nueva
+      ready.delete(path)
+    }
+  } catch {
+    /* sin conexión: se queda la guardada */
+  }
+}
+
+async function keptBlobUrl(path: string, token: string) {
+  const url = `${API_BASE}/api${path}`
+  const cache = await openMediaCache()
+  const hit = await cache?.match(url).catch(() => undefined)
+  if (hit && cache) {
+    const blob = await hit.blob()
+    const savedAt = Number(hit.headers.get('X-Saved-At') || 0)
+    if (!checked.has(path) && Date.now() - savedAt > RECHECK_MS) {
+      checked.add(path)
+      void recheck(path, url, token, cache, blob.size)
+    }
+    return URL.createObjectURL(blob)
+  }
+  checked.add(path)
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+  if (!res.ok) return null
+  const blob = await res.blob()
+  store(cache, url, blob)
+  return URL.createObjectURL(blob)
+}
+
+/** Deja un archivo guardado en el teléfono sin cargarlo en memoria (para precargar muchos). */
+export async function warmMedia(path: string) {
+  const token = getToken()
+  if (!token || !KEEP.test(path) || blobCache.has(path)) return
+  const url = `${API_BASE}/api${path}`
+  const cache = await openMediaCache()
+  if (!cache || (await cache.match(url).catch(() => undefined))) return
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    if (res.ok) store(cache, url, await res.blob())
+  } catch {
+    /* sin conexión */
+  }
 }
 
 /** Descarga un archivo protegido y devuelve una URL local (con caché por ruta + versión). */
@@ -157,11 +294,16 @@ export function blobUrl(path: string): Promise<string | null> {
   if (cached) return cached
   const token = getToken()
   if (!token) return Promise.resolve(null)
-  const p = fetch(`/api${path}`, { headers: { Authorization: `Bearer ${token}` } })
-    .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))
+  const p = (KEEP.test(path)
+    ? keptBlobUrl(path, token)
+    : fetch(`${API_BASE}/api${path}`, { headers: { Authorization: `Bearer ${token}` } }).then(async (res) =>
+        res.ok ? URL.createObjectURL(await res.blob()) : null,
+      )
+  )
     .catch(() => null)
     .then((u) => {
       if (!u) blobCache.delete(path)
+      else if (blobCache.get(path) === p) ready.set(path, u)
       return u
     })
   blobCache.set(path, p)
@@ -174,12 +316,16 @@ function forgetMedia(id: string, kind: MediaKind) {
   const path = mediaPath(id, kind)
   blobCache.get(path)?.then((u) => u && URL.revokeObjectURL(u))
   blobCache.delete(path)
+  ready.delete(path)
+  if (KEEP.test(path)) void openMediaCache().then((c) => c?.delete(`${API_BASE}/api${path}`))
 }
 
 /** Guarda en caché el archivo recién subido: al abrir el recuerdo no hay que descargarlo otra vez. */
 export function primeMedia(id: string, kind: MediaKind, blob: Blob) {
   forgetMedia(id, kind)
-  blobCache.set(mediaPath(id, kind), Promise.resolve(URL.createObjectURL(blob)))
+  const url = URL.createObjectURL(blob)
+  blobCache.set(mediaPath(id, kind), Promise.resolve(url))
+  ready.set(mediaPath(id, kind), url)
 }
 
 /** Sube un recuerdo mostrando el progreso (útil para videos). */
@@ -196,7 +342,7 @@ export function sendMemory(
     if (form.has('thumb')) forgetMedia(id, 'thumb')
     if (form.has('music') || form.has('remove_music')) forgetMedia(id, 'music')
   }
-  const url = isNew ? `/api/albums/${target.albumId}/memories` : `/api/memories/${target.memoryId}`
+  const url = isNew ? `${API_BASE}/api/albums/${target.albumId}/memories` : `${API_BASE}/api/memories/${target.memoryId}`
   return new Promise<Memory>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open(isNew ? 'POST' : 'PUT', url)

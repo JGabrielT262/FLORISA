@@ -4,6 +4,7 @@ import { primeMedia, sendMemory } from '../api'
 import { inspectVideo, processPhoto, todayIso, useMediaUrl } from '../lib'
 import type { Memory } from '../types'
 import { reversePlace, type Place } from '../geo'
+import { canPickVisualNative, pickVisualNative } from '../mediaExif'
 
 const LocationPicker = lazy(() => import('./Maps').then((m) => ({ default: m.LocationPicker })))
 import { Icon, Modal, useToast } from './ui'
@@ -112,20 +113,31 @@ function EditorBody({
     try {
       const exifr = (await import('exifr')).default
       const found: string[] = []
-      const meta = await exifr.parse(file, { gps: true, exif: true, tiff: true, xmp: false, icc: false, iptc: false }).catch(() => null)
-      const taken: unknown = meta?.DateTimeOriginal ?? meta?.CreateDate
+      // En Android a veces falla parse(file); ArrayBuffer + gps() es más fiable
+      const buf = await file.arrayBuffer()
+      const meta =
+        (await exifr.parse(buf, { gps: true, exif: true, tiff: true, xmp: true, icc: false, iptc: false }).catch(() => null)) ||
+        (await exifr.parse(file, { gps: true, exif: true, tiff: true }).catch(() => null))
+      const gps = (await exifr.gps(buf).catch(() => null)) || (await exifr.gps(file).catch(() => null))
+      const taken: unknown = meta?.DateTimeOriginal ?? meta?.CreateDate ?? meta?.ModifyDate
       if (taken instanceof Date && !Number.isNaN(taken.getTime())) {
         const iso = `${taken.getFullYear()}-${String(taken.getMonth() + 1).padStart(2, '0')}-${String(taken.getDate()).padStart(2, '0')}`
         setDate(iso)
         found.push('la fecha')
       }
-      const lat = Number(meta?.latitude)
-      const lng = Number(meta?.longitude)
+      const lat = Number(gps?.latitude ?? meta?.latitude)
+      const lng = Number(gps?.longitude ?? meta?.longitude)
       // Si ya eligieron un lugar a mano, se respeta
-      if (!placeRef.current && Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+      const alreadyHadPlace = placeRef.current
+      if (!alreadyHadPlace && Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
         setPlace({ name: 'Buscando nombre…', lat, lng })
-        setPlace({ name: await reversePlace(lat, lng), lat, lng })
-        found.push('el lugar')
+        const label = await reversePlace(lat, lng).catch(() => `${lat.toFixed(5)}, ${lng.toFixed(5)}`)
+        // Solo aplica si el usuario no cambió el lugar mientras buscábamos el nombre
+        const current: Place | null = placeRef.current
+        if (!current || current.lat === lat) {
+          setPlace({ name: label, lat, lng })
+          found.push('el lugar')
+        }
       }
       if (found.length) setAutoNote(`Tomamos ${found.join(' y ')} de la foto`)
     } finally {
@@ -137,6 +149,15 @@ function EditorBody({
     e.preventDefault()
     setDragging(false)
     void pickVisual(e.dataTransfer.files[0])
+  }
+
+  async function openVisualPicker() {
+    if (canPickVisualNative()) {
+      const file = await pickVisualNative()
+      if (file) void pickVisual(file)
+      return
+    }
+    fileRef.current?.click()
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -213,10 +234,10 @@ function EditorBody({
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        onClick={() => fileRef.current?.click()}
+        onClick={() => void openVisualPicker()}
         role="button"
         tabIndex={0}
-        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && fileRef.current?.click()}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && void openVisualPicker()}
       >
         <input
           ref={fileRef}

@@ -4,6 +4,7 @@
  * fragmento de 15 s y vuelve a empezar con un fundido suave.
  */
 import { useSyncExternalStore } from 'react'
+import { Capacitor } from '@capacitor/core'
 import { blobUrl, mediaPath } from './api'
 
 export const CLIP_SECONDS = 15
@@ -39,6 +40,8 @@ function emit() {
 
 /** Lleva el volumen a `to` en `ms`, y al terminar ejecuta `done`. */
 function fade(t: Track, to: number, ms: number, done?: () => void) {
+  // una canción que ya se está apagando nunca vuelve a subir (evita que siga sonando de fondo)
+  if (t.dead && to > 0) return
   cancelAnimationFrame(t.raf)
   const from = t.audio.volume
   const t0 = performance.now()
@@ -128,7 +131,8 @@ export async function playClip(owner: string, memoryId: string, start = 0, fadeM
   }
   try {
     await audio.play()
-    if (current === t) fade(t, t.target, fadeMs)
+    if (current === t && !t.dead) fade(t, t.target, fadeMs)
+    else audio.pause()
   } catch {
     // El navegador bloquea el audio hasta que la persona toque la página
     if (current === t) {
@@ -137,6 +141,17 @@ export async function playClip(owner: string, memoryId: string, start = 0, fadeM
     }
   }
   emit()
+}
+
+/* ── Precarga: las canciones que vienen se descargan antes, una por una ── */
+let preloadChain: Promise<unknown> = Promise.resolve()
+const preloaded = new Set<string>()
+export function preloadMusic(ids: (string | null | undefined)[]) {
+  for (const id of ids) {
+    if (!id || preloaded.has(id)) continue
+    preloaded.add(id)
+    preloadChain = preloadChain.then(() => blobUrl(mediaPath(id, 'music'))).catch(() => {})
+  }
 }
 
 /** Apaga la música con fundido. Si se da `owner`, solo si esa parte de la app la estaba tocando. */
@@ -165,8 +180,50 @@ export function resume() {
   if (!current) return
   const t = current
   paused = false
-  void t.audio.play().then(() => fade(t, t.target, 500)).catch(() => {})
+  void t.audio
+    .play()
+    .then(() => {
+      if (!t.dead && current === t && !paused) fade(t, t.target, 500)
+      else if (t.dead || current !== t) t.audio.pause()
+    })
+    .catch(() => {})
   emit()
+}
+
+/* ── Al salir de la app (botón de inicio, otra app, pantalla apagada) ──
+   La música se pausa al instante (sin fundido: en segundo plano las animaciones se congelan
+   y el fundido nunca terminaba) y al volver se reanuda donde iba, con fundido de entrada. */
+let pausedByBackground = false
+
+function goBackground() {
+  if (!current || paused || current.audio.paused) return
+  pausedByBackground = true
+  const t = current
+  paused = true
+  cancelAnimationFrame(t.raf)
+  t.audio.pause()
+  emit()
+}
+
+function goForeground() {
+  if (!pausedByBackground) return
+  pausedByBackground = false
+  if (!current || current.dead) return
+  current.audio.volume = 0
+  resume()
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => (document.hidden ? goBackground() : goForeground()))
+  // Capacitor (Android) avisa también con estos eventos
+  document.addEventListener('pause', goBackground)
+  document.addEventListener('resume', goForeground)
+  window.addEventListener('pagehide', goBackground)
+}
+if (Capacitor.isNativePlatform()) {
+  void import('@capacitor/app').then(({ App }) =>
+    App.addListener('appStateChange', ({ isActive }) => (isActive ? goForeground() : goBackground())),
+  )
 }
 
 /** Posición dentro del fragmento (0 a 1), para la barra del reproductor. */

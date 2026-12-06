@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { blobUrl, mediaPath } from './api'
+import { blobUrl, mediaPath, peekBlobUrl } from './api'
 import type { AlbumColor, AlbumKind, AlbumSummary, MediaKind, Role } from './types'
 
 /* ───────── Formato ───────── */
@@ -84,7 +84,8 @@ export function useBlob(path: string | null | undefined) {
       alive = false
     }
   }, [key])
-  return state && state.key === key ? state.url : null
+  // si ya está descargado se usa de inmediato (sin mostrar antes la versión borrosa)
+  return (key ? peekBlobUrl(key) : null) ?? (state && state.key === key ? state.url : null)
 }
 
 export function useMediaUrl(id: string | null | undefined, kind: MediaKind, enabled = true) {

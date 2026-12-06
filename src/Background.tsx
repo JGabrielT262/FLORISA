@@ -1,8 +1,10 @@
 import { Float, PerformanceMonitor, Sparkles } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useMemo, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { useReducedMotion } from './lib'
+import { MOBILE_BUILD } from './mobile'
 
 /* Cristal iridiscente: centro casi transparente, borde de color tornasol y brillos */
 const glassVertex = /* glsl */ `
@@ -257,9 +259,32 @@ export function Background({
   colors?: [string, string]
 }) {
   const reduced = useReducedMotion()
-  const [quality, setQuality] = useState(1)
+  const mobile = MOBILE_BUILD || Capacitor.isNativePlatform()
+  const [quality, setQuality] = useState(mobile ? 0.45 : 1)
   const [failed, setFailed] = useState(false)
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' || !document.hidden)
+  const [mapBusy, setMapBusy] = useState(false)
   const shapes = mode === 'login' ? LOGIN_SHAPES : APP_SHAPES
+  // En móvil se deja el efecto, pero más liviano para no calentar el teléfono
+  const sparkA = mobile ? (mode === 'login' ? 28 : 14) : mode === 'login' ? 90 : 45
+  const sparkB = mobile ? (mode === 'login' ? 12 : 8) : mode === 'login' ? 40 : 20
+  const pauseGpu = reduced || !visible || mapBusy
+
+  useEffect(() => {
+    const sync = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', sync)
+    return () => document.removeEventListener('visibilitychange', sync)
+  }, [])
+
+  // Mapa (MapLibre) + fondo 3D a la vez calientan mucho: pausar el fondo
+  useEffect(() => {
+    const check = () =>
+      setMapBusy(Boolean(document.querySelector('.mapchooser, .album-map-frame')))
+    check()
+    const obs = new MutationObserver(check)
+    obs.observe(document.body, { childList: true, subtree: true })
+    return () => obs.disconnect()
+  }, [])
 
   if (failed) return <div className="bg-fallback" aria-hidden="true" />
 
@@ -268,23 +293,30 @@ export function Background({
       <div className="bg-fallback" />
       <Canvas
         style={{ background: '#fff7f9' }}
-        dpr={[1, quality > 0.6 ? 1.75 : 1]}
+        dpr={mobile ? [1, 1] : [1, quality > 0.6 ? 1.75 : 1]}
         camera={{ position: [0, 0, 6], fov: 50 }}
-        gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
+        gl={{
+          antialias: !mobile,
+          alpha: false,
+          powerPreference: mobile ? 'low-power' : 'high-performance',
+        }}
         scene={{ background: new THREE.Color('#fff7f9') }}
-        frameloop={reduced ? 'demand' : 'always'}
+        frameloop={pauseGpu ? 'demand' : 'always'}
         onCreated={({ gl }) => {
           gl.domElement.addEventListener('webglcontextlost', () => setFailed(true))
         }}
       >
-        <PerformanceMonitor onDecline={() => setQuality(0.4)} onIncline={() => setQuality(1)} />
-        <Aurora intensity={mode === 'login' ? 1 : 0.92} colors={colors} />
-        <Sparkles count={mode === 'login' ? 90 : 45} scale={[12, 7, 4]} size={3.2} speed={0.3} color="#ffffff" />
-        <Sparkles count={mode === 'login' ? 40 : 20} scale={[12, 7, 4]} size={4} speed={0.2} color="#ff9ec0" />
+        <PerformanceMonitor
+          onDecline={() => setQuality((q) => Math.max(mobile ? 0.3 : 0.4, q - 0.2))}
+          onIncline={() => setQuality((q) => Math.min(mobile ? 0.55 : 1, q + 0.1))}
+        />
+        <Aurora intensity={mode === 'login' ? (mobile ? 0.85 : 1) : mobile ? 0.7 : 0.92} colors={colors} />
+        <Sparkles count={sparkA} scale={[12, 7, 4]} size={mobile ? 2.4 : 3.2} speed={mobile ? 0.18 : 0.3} color="#ffffff" />
+        <Sparkles count={sparkB} scale={[12, 7, 4]} size={mobile ? 3 : 4} speed={mobile ? 0.12 : 0.2} color="#ff9ec0" />
         {shapes.map((s, i) => (
           <GlassShape key={`${mode}-${i}`} shape={s} />
         ))}
-        {!reduced && <CameraRig />}
+        {!reduced && !mobile && <CameraRig />}
       </Canvas>
     </div>
   )

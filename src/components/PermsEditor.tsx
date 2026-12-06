@@ -72,8 +72,11 @@ export function PermsEditor({
           <i />
         </button>
       </div>
-      {row('edit', 'edit', 'Editar recuerdos', 'Cambiar fotos, textos y música')}
-      {row('delete', 'trash', 'Borrar recuerdos', 'Eliminar del álbum')}
+      {row('edit', 'edit', 'Editar fotos y videos', 'Cambiar fotos, textos y música')}
+      {row('delete', 'trash', 'Borrar fotos y videos', 'Solo recuerdos, nunca el álbum')}
+      <p className="perm-note">
+        <Icon name="lock" size={13} /> Borrar el álbum completo solo lo puede hacer quien lo creó.
+      </p>
     </div>
   )
 }

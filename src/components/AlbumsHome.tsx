@@ -16,6 +16,8 @@ import {
 } from '../lib'
 import type { AlbumSummary, SessionUser } from '../types'
 import { AlbumWizard } from './AlbumWizard'
+import { useMobileUi } from '../mobile'
+import { StoriesBar } from './Stories'
 import { Icon, Spinner, Tilt } from './ui'
 
 function Thumb({ id, className }: { id: string | undefined; className?: string }) {
@@ -268,8 +270,14 @@ export function AlbumsHome({
     { icon: 'users', n: peopleCount, one: 'invitado', many: 'invitados' },
   ] as const
 
+  const isMobileApp = useMobileUi()
+
   return (
     <main className="page home-page">
+      {/* App móvil: lo más reciente arriba, como estados */}
+      {isMobileApp && albums && albums.length > 0 && (
+        <StoriesBar albums={byRecent} onCreate={() => setCreating(true)} onOpenAlbum={onOpen} />
+      )}
       <motion.header
         className="home-hero glass"
         initial={{ opacity: 0, y: 20 }}
@@ -330,7 +338,7 @@ export function AlbumsHome({
         </div>
       )}
 
-      {recent.length >= 3 && <RecentStrip items={recent.slice(0, 10)} onOpen={onOpen} />}
+      {!isMobileApp && recent.length >= 3 && <RecentStrip items={recent.slice(0, 10)} onOpen={onOpen} />}
 
       {loading && !albums ? (
         <Spinner label="Abriendo tu universo…" />

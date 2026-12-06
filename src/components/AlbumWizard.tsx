@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createAlbum, updateAlbum } from '../api'
 import {
   albumCoverPath,
@@ -14,6 +14,7 @@ import {
   useBlob,
 } from '../lib'
 import type { AlbumColor, AlbumDetail, AlbumDetails, AlbumKind, SessionUser } from '../types'
+import { useMobileUi } from '../mobile'
 import { Icon, Modal, useToast } from './ui'
 
 const STEPS = ['Tipo', 'Detalles', 'Su historia'] as const
@@ -183,6 +184,7 @@ function WizardBody({
     }
   }
 
+  const mobileUi = useMobileUi()
   const k = KINDS[kind]
   const anniv = kind === 'couple' && startDate && startDate <= todayIso() ? nextAnniversary(startDate) : null
 
@@ -210,7 +212,34 @@ function WizardBody({
       </aside>
 
       <div className="wizard-main">
-        <ol className="steps">
+        {mobileUi && (
+          <motion.div className="wz-hero" layout>
+            <span className="wz-hero-shine" aria-hidden="true" />
+            <span className="wz-hero-cover" style={cover ? { backgroundImage: `url(${cover})` } : undefined}>
+              {!cover && (
+                <span className="kind-art">
+                  <KindArt kind={kind} />
+                </span>
+              )}
+            </span>
+            <span className="wz-hero-text">
+              <span className="wz-hero-kind">
+                <Icon name={k.icon} size={11} /> {k.label}
+              </span>
+              <strong>{name.trim() || k.defaultName}</strong>
+              <small>
+                {startDate
+                  ? startDate > todayIso()
+                    ? `Empieza el ${formatDate(startDate)}`
+                    : `${durationText(startDate)} ${k.togetherLabel}`
+                  : editing
+                    ? 'Editando tu álbum'
+                    : 'Así se verá tu nuevo álbum'}
+              </small>
+            </span>
+          </motion.div>
+        )}
+        <ol className="steps" style={{ '--step': step } as CSSProperties}>
           {STEPS.map((label, i) => (
             <li key={label}>
               <button
@@ -248,8 +277,8 @@ function WizardBody({
                       style={colorVars(KINDS[key].color)}
                       onClick={() => chooseKind(key)}
                     >
-                      <span className="kind-icon">
-                        <Icon name={KINDS[key].icon} size={26} />
+                      <span className={`kind-icon ${mobileUi ? 'kind-art' : ''}`}>
+                        {mobileUi ? <KindArt kind={key} /> : <Icon name={KINDS[key].icon} size={26} />}
                       </span>
                       <strong>{KINDS[key].label}</strong>
                       <small>{KINDS[key].blurb}</small>
@@ -513,5 +542,45 @@ function WizardBody({
         </div>
       </div>
     </div>
+  )
+}
+
+/** Ilustraciones de cada tipo de álbum (app móvil) */
+function KindArt({ kind }: { kind: AlbumKind }) {
+  if (kind === 'couple')
+    return (
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M18 38S6 30.5 6 21.5a6.6 6.6 0 0 1 12-3.8 6.6 6.6 0 0 1 12 3.8C30 30.5 18 38 18 38z" fill="#fff" opacity=".55" />
+        <path d="M31 42s-12-7.5-12-16.5a6.6 6.6 0 0 1 12-3.8 6.6 6.6 0 0 1 12 3.8C43 34.5 31 42 31 42z" fill="#fff" />
+        <path d="M25 25.5a3 3 0 0 1 3-3" stroke="var(--c-b)" strokeWidth="2" strokeLinecap="round" fill="none" opacity=".7" />
+      </svg>
+    )
+  if (kind === 'family')
+    return (
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M24 7 6 21.5h4.5V40a2 2 0 0 0 2 2h23a2 2 0 0 0 2-2V21.5H42z" fill="#fff" />
+        <path d="M24 36s-7-4.6-7-9.6a3.8 3.8 0 0 1 7-2.1 3.8 3.8 0 0 1 7 2.1c0 5-7 9.6-7 9.6z" fill="var(--c-b)" />
+        <rect x="31" y="9" width="4.5" height="8" rx="1" fill="#fff" opacity=".6" />
+      </svg>
+    )
+  if (kind === 'friends')
+    return (
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="12.5" cy="18" r="5" fill="#fff" opacity=".6" />
+        <circle cx="35.5" cy="18" r="5" fill="#fff" opacity=".6" />
+        <path d="M2.5 38c0-6.6 4.4-11 10-11 2.4 0 4.4.7 6 2A15 15 0 0 0 12 38z" fill="#fff" opacity=".6" />
+        <path d="M45.5 38c0-6.6-4.4-11-10-11-2.4 0-4.4.7-6 2A15 15 0 0 1 36 38z" fill="#fff" opacity=".6" />
+        <circle cx="24" cy="15.5" r="6.5" fill="#fff" />
+        <path d="M11.5 41c0-8 5.6-13.5 12.5-13.5S36.5 33 36.5 41z" fill="#fff" />
+      </svg>
+    )
+  return (
+    <svg viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M17 15.5 19.6 11h8.8l2.6 4.5" fill="#fff" />
+      <rect x="5" y="15" width="38" height="26" rx="7" fill="#fff" />
+      <circle cx="24" cy="28" r="7.5" fill="var(--c-b)" />
+      <circle cx="24" cy="28" r="3.2" fill="#fff" opacity=".85" />
+      <path d="M40 3.5l1.3 3.2 3.2 1.3-3.2 1.3L40 12.5l-1.3-3.2-3.2-1.3 3.2-1.3z" fill="#fff" />
+    </svg>
   )
 }

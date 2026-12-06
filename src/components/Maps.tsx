@@ -11,7 +11,10 @@ import { blobUrl, mediaPath } from '../api'
 import { formatDate } from '../lib'
 import type { Memory } from '../types'
 import { Icon } from './ui'
+import { Capacitor } from '@capacitor/core'
+import { getDevicePosition } from '../deviceLocation'
 import { coordsLabel, reverseDetail, searchPlaces, type Place } from '../geo'
+import { MOBILE_BUILD } from '../mobile'
 
 /* ───────── Mapa base ───────── */
 
@@ -68,14 +71,27 @@ function useLeaflet(
   useEffect(() => {
     if (!ref.current) return
     const m = L.map(ref.current, { zoomControl: true, attributionControl: true, ...opts })
-    const gl = maplibreGL({ style: STYLE, attributionControl: false } as Parameters<typeof maplibreGL>[0]).addTo(m)
+    const light = MOBILE_BUILD || Capacitor.isNativePlatform()
+    const gl = maplibreGL({
+      style: STYLE,
+      attributionControl: false,
+      // Menos DPI en móvil = menos GPU / menos calor
+      ...(light ? { pixelRatio: 1 } : {}),
+    } as Parameters<typeof maplibreGL>[0]).addTo(m)
     glLayers.set(m, gl)
     m.attributionControl?.setPrefix(false).addAttribution(ATTRIBUTION)
     // Dentro de modales animados el tamaño cambia: recalcular
     const ro = new ResizeObserver(() => m.invalidateSize())
     ro.observe(ref.current)
+    // la animación de entrada (escala) no avisa al ResizeObserver: volver a medir al terminar
+    const refit = () => {
+      m.invalidateSize()
+      gl.getMaplibreMap()?.resize()
+    }
+    const timers = [setTimeout(refit, 450), setTimeout(refit, 1100)]
     setMap(m)
     return () => {
+      timers.forEach(clearTimeout)
       ro.disconnect()
       m.remove()
       setMap(null)
@@ -317,19 +333,17 @@ function MapChooser({
     else map.flyTo([lat, lng], zoom, { duration: 1.1 })
   }
 
-  function myLocation(auto = false) {
-    if (!navigator.geolocation) return
+  async function myLocation(auto = false) {
     setLocating(true)
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false)
-        // Si mientras tanto ya movieron el mapa o buscaron, no los interrumpimos
-        if (auto && userMoved.current) return
-        goTo(pos.coords.latitude, pos.coords.longitude, null, 17, auto)
-      },
-      () => setLocating(false),
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 120000 },
-    )
+    try {
+      const pos = await getDevicePosition()
+      if (!pos) return
+      // Si mientras tanto ya movieron el mapa o buscaron, no los interrumpimos
+      if (auto && userMoved.current) return
+      goTo(pos.lat, pos.lng, null, 17, auto)
+    } finally {
+      setLocating(false)
+    }
   }
 
   // Al abrir sin lugar elegido: ir directo a donde estás

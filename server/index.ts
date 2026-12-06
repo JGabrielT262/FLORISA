@@ -208,6 +208,44 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS family_members_album_idx ON family_members(album_id);
+
+    -- Historial: qué hizo cada persona en los álbumes compartidos
+    CREATE TABLE IF NOT EXISTS activity (
+      id BIGSERIAL PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      album_id UUID REFERENCES albums(id) ON DELETE CASCADE,
+      memory_id UUID,
+      kind TEXT NOT NULL,
+      meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS activity_album_idx ON activity(album_id, id DESC);
+    CREATE INDEX IF NOT EXISTS activity_user_idx ON activity(user_id, id DESC);
+
+    -- Teléfonos que reciben notificaciones (app Android)
+    CREATE TABLE IF NOT EXISTS push_tokens (
+      token TEXT PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      platform TEXT NOT NULL DEFAULT 'android',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS push_tokens_user_idx ON push_tokens(user_id);
+
+    -- Invitar a "todo mi contenido": un enlace por persona que da acceso a todos sus álbumes (también los futuros)
+    CREATE TABLE IF NOT EXISTS account_invites (
+      owner_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      code TEXT NOT NULL UNIQUE,
+      perms JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS account_shares (
+      owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      member_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'family',
+      perms JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (owner_id, member_id)
+    );
   `)
 }
 
@@ -337,6 +375,44 @@ async function requireOwner(userId: string, albumId: string) {
   if (role !== 'owner') throw new HttpError(403, 'Solo quien creó el álbum puede hacer esto')
 }
 
+/** Alguien entró a un álbum con la invitación: queda en el historial y se avisa a los demás */
+async function onJoined(userId: string, albumId: string) {
+  await logActivity(userId, 'join', albumId)
+  const [who, album] = await Promise.all([nameOf(userId), albumNameOf(albumId)])
+  await notifySoon(albumId, userId, `${who} se unió a ${album}`, 'Ya pueden ver y guardar recuerdos juntos 💞', {
+    albumId,
+    kind: 'join',
+  })
+}
+
+/** Enlace de "todo mi contenido": queda compartido todo (también lo que se cree después) */
+async function joinAccountByCode(userId: string, code: string, role: Role) {
+  const { rows } = await pool.query(`SELECT owner_id, perms FROM account_invites WHERE code = $1`, [code])
+  const ownerId = rows[0]?.owner_id as string | undefined
+  if (!ownerId) return undefined
+  if (ownerId === userId) throw new HttpError(400, 'Este es tu propio enlace')
+  const perms = JSON.stringify(readPerms(rows[0]?.perms))
+  await pool.query(
+    `INSERT INTO account_shares (owner_id, member_id, role, perms) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (owner_id, member_id) DO UPDATE SET perms = EXCLUDED.perms`,
+    [ownerId, userId, role, perms],
+  )
+  const { rows: added } = await pool.query(
+    `INSERT INTO album_members (album_id, user_id, role, perms)
+     SELECT a.id, $2, $3, $4 FROM albums a WHERE a.created_by = $1
+     ON CONFLICT (album_id, user_id) DO NOTHING
+     RETURNING album_id`,
+    [ownerId, userId, role, perms],
+  )
+  forgetRoles()
+  for (const r of added) void onJoined(userId, r.album_id).catch(() => {})
+  const { rows: first } = await pool.query(
+    `SELECT id FROM albums WHERE created_by = $1 ORDER BY created_at DESC LIMIT 1`,
+    [ownerId],
+  )
+  return { albumId: (first[0]?.id as string | undefined) ?? null, all: true as const }
+}
+
 async function addMemberByCode(userId: string, code: string, roleIn: unknown) {
   const role = JOIN_ROLES.includes(roleIn as (typeof JOIN_ROLES)[number])
     ? (roleIn as Role)
@@ -345,7 +421,11 @@ async function addMemberByCode(userId: string, code: string, roleIn: unknown) {
     code.trim().toUpperCase(),
   ])
   const albumId = rows[0]?.id as string | undefined
-  if (!albumId) throw new HttpError(404, 'Esta invitación ya no es válida')
+  if (!albumId) {
+    const all = await joinAccountByCode(userId, code.trim().toUpperCase(), role)
+    if (all) return all.albumId
+    throw new HttpError(404, 'Esta invitación ya no es válida')
+  }
   // Quien entra con el enlace recibe los permisos que el dueño eligió para la invitación
   await pool.query(
     `INSERT INTO album_members (album_id, user_id, role, perms) VALUES ($1, $2, $3, $4)
@@ -378,6 +458,142 @@ async function memoryById(id: string) {
     [id],
   )
   return rows[0]
+}
+
+/* ───────────────────────── Historial y notificaciones ───────────────────────── */
+
+type ActivityKind = 'login' | 'open_app' | 'open_album' | 'view_memory' | 'upload' | 'edit' | 'delete' | 'join'
+
+/** Acciones de "ver": se guardan como mucho una vez cada 20 min por persona y destino */
+const QUIET_KINDS = new Set<ActivityKind>(['open_app', 'open_album', 'view_memory'])
+const QUIET_MS = 20 * 60 * 1000
+const recentSeen = new Map<string, number>()
+
+async function logActivity(
+  userId: string,
+  kind: ActivityKind,
+  albumId: string | null = null,
+  memoryId: string | null = null,
+  meta: Record<string, unknown> = {},
+) {
+  try {
+    if (QUIET_KINDS.has(kind)) {
+      const key = `${userId}:${kind}:${albumId}:${memoryId}`
+      const last = recentSeen.get(key)
+      if (last && Date.now() - last < QUIET_MS) return
+      recentSeen.set(key, Date.now())
+      if (recentSeen.size > 5000) recentSeen.clear()
+      // también entre instancias (Vercel): no repetir si ya hay una igual reciente
+      await pool.query(
+        `INSERT INTO activity (user_id, kind, album_id, memory_id, meta)
+         SELECT $1, $2, $3, $4, $5
+         WHERE NOT EXISTS (
+           SELECT 1 FROM activity WHERE user_id = $1 AND kind = $2
+             AND album_id IS NOT DISTINCT FROM $3::uuid AND memory_id IS NOT DISTINCT FROM $4::uuid
+             AND created_at > NOW() - INTERVAL '20 minutes')`,
+        [userId, kind, albumId, memoryId, JSON.stringify(meta)],
+      )
+      return
+    }
+    await pool.query(
+      `INSERT INTO activity (user_id, kind, album_id, memory_id, meta) VALUES ($1, $2, $3, $4, $5)`,
+      [userId, kind, albumId, memoryId, JSON.stringify(meta)],
+    )
+  } catch (err) {
+    console.warn('No se pudo guardar la actividad:', err)
+  }
+}
+
+/* Notificaciones push (Firebase Cloud Messaging). Se activan al definir FCM_SERVICE_ACCOUNT
+   (el JSON de la cuenta de servicio de Firebase, tal cual o en base64). */
+type FcmAccount = { project_id: string; client_email: string; private_key: string }
+let fcmAccount: FcmAccount | null | undefined
+function readFcmAccount() {
+  if (fcmAccount !== undefined) return fcmAccount
+  const raw = process.env.FCM_SERVICE_ACCOUNT?.trim()
+  fcmAccount = null
+  if (raw) {
+    try {
+      fcmAccount = JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8')) as FcmAccount
+    } catch {
+      console.warn('FCM_SERVICE_ACCOUNT no es un JSON válido: notificaciones push desactivadas')
+    }
+  }
+  return fcmAccount
+}
+
+let fcmToken: { value: string; exp: number } | null = null
+async function fcmAccessToken(acc: FcmAccount) {
+  if (fcmToken && fcmToken.exp > Date.now() + 60_000) return fcmToken.value
+  const now = Math.floor(Date.now() / 1000)
+  const assertion = jwt.sign(
+    {
+      iss: acc.client_email,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    },
+    acc.private_key,
+    { algorithm: 'RS256' },
+  )
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
+  })
+  const j = (await r.json()) as { access_token?: string; expires_in?: number }
+  if (!j.access_token) throw new Error('Firebase no entregó el token de acceso')
+  fcmToken = { value: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 }
+  return fcmToken.value
+}
+
+/** Avisa a los demás miembros del álbum (no a quien hizo la acción) */
+async function notifyAlbum(albumId: string, actorId: string, title: string, body: string, data: Record<string, string>) {
+  const acc = readFcmAccount()
+  if (!acc) return
+  const { rows } = await pool.query(
+    `SELECT t.token FROM push_tokens t
+     JOIN album_members m ON m.user_id = t.user_id AND m.album_id = $1
+     WHERE t.user_id <> $2`,
+    [albumId, actorId],
+  )
+  if (!rows.length) return
+  const access = await fcmAccessToken(acc)
+  await Promise.all(
+    rows.map(async ({ token }: { token: string }) => {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${acc.project_id}/messages:send`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${access}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          message: {
+            token,
+            notification: { title, body },
+            data,
+            android: { priority: 'high', notification: { channel_id: 'florisa', color: '#d63f7b', sound: 'default' } },
+          },
+        }),
+      })
+      // teléfono que ya no existe o desinstaló la app: se olvida
+      if (r.status === 404 || r.status === 400) await pool.query(`DELETE FROM push_tokens WHERE token = $1`, [token])
+    }),
+  )
+}
+
+/** Lanza la notificación sin hacer esperar más de 2.5 s a quien subió */
+async function notifySoon(albumId: string, actorId: string, title: string, body: string, data: Record<string, string>) {
+  const job = notifyAlbum(albumId, actorId, title, body, data).catch((err) => console.warn('Push falló:', err))
+  await Promise.race([job, new Promise((r) => setTimeout(r, 2500))])
+}
+
+async function nameOf(userId: string) {
+  const { rows } = await pool.query(`SELECT name FROM users WHERE id = $1`, [userId])
+  return String(rows[0]?.name ?? 'Alguien').split(' ')[0]!
+}
+
+async function albumNameOf(albumId: string) {
+  const { rows } = await pool.query(`SELECT name FROM albums WHERE id = $1`, [albumId])
+  return String(rows[0]?.name ?? 'tu álbum')
 }
 
 /* ───────────────────────── App ───────────────────────── */
@@ -416,6 +632,7 @@ app.post('/api/auth/register', async (req, res) => {
   ])
 
   const joinedAlbumId = inviteCode ? await addMemberByCode(userId, inviteCode, req.body.role) : null
+  if (joinedAlbumId) await onJoined(userId, joinedAlbumId)
 
   res.status(201).json({ token: signToken(userId), user: { id: userId, email, name }, joinedAlbumId })
 })
@@ -433,6 +650,8 @@ app.post('/api/auth/login', async (req, res) => {
     throw new HttpError(401, 'Correo o contraseña incorrectos')
   }
   const joinedAlbumId = inviteCode ? await addMemberByCode(user.id, inviteCode, req.body.role) : null
+  if (joinedAlbumId) await onJoined(user.id, joinedAlbumId)
+  void logActivity(user.id, 'login')
   res.json({
     token: signToken(user.id),
     user: { id: user.id, email: user.email, name: user.name },
@@ -451,6 +670,7 @@ async function userById(id: string) {
 app.get('/api/me', auth, async (req: AuthedRequest, res) => {
   const user = await userById(req.userId!)
   if (!user) throw new HttpError(401, 'Usuario no encontrado')
+  void logActivity(req.userId!, 'open_app')
   res.json({ user })
 })
 
@@ -541,13 +761,138 @@ app.get('/api/invites/:code', async (req, res) => {
      WHERE a.invite_code = $1`,
     [str(req.params.code, 40).toUpperCase()],
   )
-  if (!rows[0]) throw new HttpError(404, 'Esta invitación ya no es válida')
-  res.json(rows[0])
+  if (rows[0]) return res.json(rows[0])
+  // ¿es un enlace de "todo mi contenido"?
+  const { rows: acc } = await pool.query(
+    `SELECT u.name AS owner_name,
+            (SELECT COUNT(*)::int FROM albums WHERE created_by = ai.owner_id) AS album_count,
+            (SELECT COUNT(*)::int FROM memories m JOIN albums a ON a.id = m.album_id WHERE a.created_by = ai.owner_id) AS memory_count,
+            (SELECT COUNT(*)::int FROM account_shares WHERE owner_id = ai.owner_id) + 1 AS member_count
+     FROM account_invites ai JOIN users u ON u.id = ai.owner_id
+     WHERE ai.code = $1`,
+    [str(req.params.code, 40).toUpperCase()],
+  )
+  if (!acc[0]) throw new HttpError(404, 'Esta invitación ya no es válida')
+  res.json({ ...acc[0], name: `Todo el contenido de ${acc[0].owner_name}`, color: 'rose', kind: 'other', scope: 'all' })
 })
 
 app.post('/api/invites/:code/accept', auth, async (req: AuthedRequest, res) => {
-  const albumId = await addMemberByCode(req.userId!, str(req.params.code, 40), req.body.role)
+  const code = str(req.params.code, 40)
+  const { rows } = await pool.query(`SELECT 1 FROM albums WHERE invite_code = $1`, [code.trim().toUpperCase()])
+  const albumId = await addMemberByCode(req.userId!, code, req.body.role)
+  // el enlace de un álbum avisa aquí; el de "todo" ya avisó por cada álbum
+  if (rows[0] && albumId) await onJoined(req.userId!, albumId)
   res.json({ albumId })
+})
+
+/* Compartir todo mi contenido y administrar a las personas */
+
+async function accountInvite(ownerId: string) {
+  const { rows } = await pool.query(`SELECT code, perms FROM account_invites WHERE owner_id = $1`, [ownerId])
+  if (rows[0]) return { code: rows[0].code as string, perms: readPerms(rows[0].perms) }
+  const code = newInviteCode()
+  await pool.query(
+    `INSERT INTO account_invites (owner_id, code, perms) VALUES ($1, $2, $3) ON CONFLICT (owner_id) DO NOTHING`,
+    [ownerId, code, JSON.stringify(DEFAULT_PERMS)],
+  )
+  return accountInvite(ownerId)
+}
+
+app.get('/api/me/share', auth, async (req: AuthedRequest, res) => {
+  res.json(await accountInvite(req.userId!))
+})
+
+app.post('/api/me/share/regenerate', auth, async (req: AuthedRequest, res) => {
+  await accountInvite(req.userId!)
+  const code = newInviteCode()
+  await pool.query(`UPDATE account_invites SET code = $2 WHERE owner_id = $1`, [req.userId, code])
+  res.json(await accountInvite(req.userId!))
+})
+
+app.put('/api/me/share/perms', auth, async (req: AuthedRequest, res) => {
+  await accountInvite(req.userId!)
+  const perms = readPerms(req.body)
+  await pool.query(`UPDATE account_invites SET perms = $2 WHERE owner_id = $1`, [req.userId, JSON.stringify(perms)])
+  res.json(perms)
+})
+
+/** Todas las personas que ven mis álbumes, con qué ve cada una y sus permisos */
+app.get('/api/me/people', auth, async (req: AuthedRequest, res) => {
+  const { rows } = await pool.query(
+    `SELECT u.id, u.name, (u.avatar IS NOT NULL) AS has_avatar, COALESCE(octet_length(u.avatar), 0) AS avatar_v,
+            s.perms AS all_perms, (s.member_id IS NOT NULL) AS has_all,
+            COALESCE(json_agg(json_build_object(
+              'album_id', a.id, 'name', a.name, 'color', a.color, 'kind', a.kind,
+              'role', m.role, 'perms', m.perms, 'joined_at', m.joined_at
+            ) ORDER BY a.created_at DESC) FILTER (WHERE a.id IS NOT NULL), '[]') AS albums
+     FROM users u
+     LEFT JOIN account_shares s ON s.owner_id = $1 AND s.member_id = u.id
+     LEFT JOIN album_members m ON m.user_id = u.id AND m.role <> 'owner'
+       AND m.album_id IN (SELECT id FROM albums WHERE created_by = $1)
+     LEFT JOIN albums a ON a.id = m.album_id
+     WHERE u.id <> $1 AND (s.member_id IS NOT NULL OR m.album_id IS NOT NULL)
+     GROUP BY u.id, s.perms, s.member_id
+     ORDER BY u.name`,
+    [req.userId],
+  )
+  res.json(
+    rows.map((r) => ({
+      ...r,
+      all_perms: r.has_all ? readPerms(r.all_perms) : null,
+      albums: (r.albums as { perms: unknown }[]).map((a) => ({ ...a, perms: readPerms(a.perms) })),
+    })),
+  )
+})
+
+/** Cambia los permisos de una persona: en un álbum (albumId) o en todo mi contenido */
+app.patch('/api/me/people/:userId', auth, async (req: AuthedRequest, res) => {
+  const target = str(req.params.userId, 40)
+  const albumId = req.body.albumId ? str(req.body.albumId, 40) : null
+  const perms = JSON.stringify(readPerms(req.body.perms))
+  if (albumId) {
+    const { rowCount } = await pool.query(
+      `UPDATE album_members SET perms = $3::jsonb
+       WHERE album_id = $1 AND user_id = $2 AND role <> 'owner'
+         AND album_id IN (SELECT id FROM albums WHERE created_by = $4)`,
+      [albumId, target, perms, req.userId],
+    )
+    if (!rowCount) throw new HttpError(404, 'Esa persona no está en el álbum')
+  } else {
+    await pool.query(`UPDATE account_shares SET perms = $3::jsonb WHERE owner_id = $1 AND member_id = $2`, [
+      req.userId,
+      target,
+      perms,
+    ])
+    await pool.query(
+      `UPDATE album_members SET perms = $3::jsonb
+       WHERE user_id = $2 AND role <> 'owner' AND album_id IN (SELECT id FROM albums WHERE created_by = $1)`,
+      [req.userId, target, perms],
+    )
+  }
+  forgetRoles()
+  res.status(204).end()
+})
+
+/** Quita a una persona de un álbum (albumId) o de todo mi contenido */
+app.delete('/api/me/people/:userId', auth, async (req: AuthedRequest, res) => {
+  const target = str(req.params.userId, 40)
+  const albumId = typeof req.query.albumId === 'string' ? str(req.query.albumId, 40) : null
+  if (albumId) {
+    await pool.query(
+      `DELETE FROM album_members WHERE album_id = $1 AND user_id = $2 AND role <> 'owner'
+         AND album_id IN (SELECT id FROM albums WHERE created_by = $3)`,
+      [albumId, target, req.userId],
+    )
+  } else {
+    await pool.query(`DELETE FROM account_shares WHERE owner_id = $1 AND member_id = $2`, [req.userId, target])
+    await pool.query(
+      `DELETE FROM album_members WHERE user_id = $2 AND role <> 'owner'
+         AND album_id IN (SELECT id FROM albums WHERE created_by = $1)`,
+      [req.userId, target],
+    )
+  }
+  forgetRoles()
+  res.status(204).end()
 })
 
 /* Álbumes */
@@ -641,6 +986,13 @@ app.post('/api/albums', auth, albumUpload, async (req: AuthedRequest, res) => {
     id,
     req.userId,
   ])
+  // quienes tienen acceso a todo mi contenido ven también este álbum nuevo
+  await pool.query(
+    `INSERT INTO album_members (album_id, user_id, role, perms)
+     SELECT $1, member_id, role, perms FROM account_shares WHERE owner_id = $2
+     ON CONFLICT (album_id, user_id) DO NOTHING`,
+    [id, req.userId],
+  )
   forgetRoles()
   res.status(201).json({ id })
 })
@@ -691,6 +1043,7 @@ app.get('/api/albums/:id', auth, async (req: AuthedRequest, res) => {
     delete album.invite_perms
   }
   for (const m of members.rows) m.perms = m.role === 'owner' ? OWNER_PERMS : readPerms(m.perms)
+  void logActivity(req.userId!, 'open_album', albumId)
   res.json({ ...album, members: members.rows })
 })
 
@@ -866,7 +1219,9 @@ app.get('/api/family/:id/photo', auth, async (req: AuthedRequest, res) => {
 app.delete('/api/albums/:id', auth, async (req: AuthedRequest, res) => {
   const albumId = str(req.params.id, 40)
   await requireOwner(req.userId!, albumId)
-  await pool.query(`DELETE FROM albums WHERE id = $1`, [albumId])
+  // el álbum solo lo puede borrar quien lo creó (ningún permiso de invitado lo permite)
+  const { rowCount } = await pool.query(`DELETE FROM albums WHERE id = $1 AND created_by = $2`, [albumId, req.userId])
+  if (!rowCount) throw new HttpError(403, 'Solo quien creó el álbum puede borrarlo')
   forgetRoles()
   mediaDrop(`cover:${albumId}`)
   res.status(204).end()
@@ -1015,6 +1370,15 @@ app.post('/api/albums/:id/memories', auth, mediaUpload, async (req: AuthedReques
   )
   memoryOwner.set(id, { album_id: albumId, created_by: req.userId! })
   cacheUploads(id, { photo, video, music, thumb })
+  await logActivity(req.userId!, 'upload', albumId, id, { title: f.title, video: Boolean(video) })
+  const [who, albumName] = await Promise.all([nameOf(req.userId!), albumNameOf(albumId)])
+  await notifySoon(
+    albumId,
+    req.userId!,
+    `${who} subió ${video ? 'un video' : 'una foto'} a ${albumName}`,
+    f.title ? `“${f.title}” ✨` : 'Entra a verlo 💌',
+    { albumId, memoryId: id, kind: 'upload' },
+  )
   res.status(201).json(await memoryById(id))
 })
 
@@ -1095,6 +1459,7 @@ app.put('/api/memories/:id', auth, mediaUpload, async (req: AuthedRequest, res) 
   else if (thumb) mediaDrop(`m:${id}:thumb`)
   if (removeMusic || music) mediaDrop(`m:${id}:music`)
   cacheUploads(id, { photo, video, music, thumb })
+  void logActivity(req.userId!, 'edit', access.album_id, id, { title: f.title })
   res.json(await memoryById(id))
 })
 
@@ -1102,12 +1467,96 @@ app.delete('/api/memories/:id', auth, async (req: AuthedRequest, res) => {
   const id = str(req.params.id, 40)
   const access = await memoryAccess(req.userId!, id)
   if (!access.canDelete) throw new HttpError(403, 'No tienes permiso para borrar este recuerdo')
+  const gone = await pool.query(`SELECT title FROM memories WHERE id = $1`, [id])
+  void logActivity(req.userId!, 'delete', access.album_id, null, { title: gone.rows[0]?.title ?? '' })
   await Promise.all([
     pool.query(`DELETE FROM memories WHERE id = $1`, [id]),
     pool.query(`UPDATE albums SET cover_memory_id = NULL WHERE cover_memory_id = $1`, [id]),
   ])
   forgetMemoryFiles(id)
   memoryOwner.delete(id)
+  res.status(204).end()
+})
+
+/* Historial */
+
+app.post('/api/memories/:id/seen', auth, async (req: AuthedRequest, res) => {
+  const id = str(req.params.id, 40)
+  const access = await memoryAccess(req.userId!, id)
+  const { rows } = await pool.query(`SELECT title FROM memories WHERE id = $1`, [id])
+  void logActivity(req.userId!, 'view_memory', access.album_id, id, { title: rows[0]?.title ?? '' })
+  res.status(204).end()
+})
+
+/** "Un día como hoy": recuerdos de años anteriores en la misma fecha (hoy y los próximos días) */
+app.get('/api/memories/on-this-day', auth, async (req: AuthedRequest, res) => {
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from ?? '')) ? String(req.query.from) : null
+  const days = Math.min(14, Math.max(1, Number(req.query.days) || 1))
+  const { rows } = await pool.query(
+    `WITH d AS (
+       SELECT g::int AS offset_days, (COALESCE($2::date, CURRENT_DATE) + g) AS day
+       FROM generate_series(0, $3::int - 1) g
+     )
+     SELECT m.id, m.title, m.memory_date::text AS date, m.album_id, (m.video IS NOT NULL) AS has_video,
+            a.name AS album_name, a.color AS album_color,
+            d.offset_days, (EXTRACT(YEAR FROM d.day) - EXTRACT(YEAR FROM m.memory_date))::int AS years_ago
+     FROM d
+     JOIN memories m ON to_char(m.memory_date, 'MM-DD') = to_char(d.day, 'MM-DD')
+                    AND m.memory_date < date_trunc('year', d.day)::date
+     JOIN albums a ON a.id = m.album_id
+     JOIN album_members am ON am.album_id = m.album_id AND am.user_id = $1
+     ORDER BY d.offset_days, m.memory_date DESC, m.created_at DESC
+     LIMIT 120`,
+    [req.userId, from, days],
+  )
+  res.json(rows)
+})
+
+/** Lo que hicieron las demás personas en los álbumes que compartes con ellas */
+app.get('/api/activity', auth, async (req: AuthedRequest, res) => {
+  const since = typeof req.query.since === 'string' && !Number.isNaN(Date.parse(req.query.since)) ? req.query.since : null
+  const before = /^\d+$/.test(String(req.query.before ?? '')) ? String(req.query.before) : null
+  const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 30))
+  const { rows } = await pool.query(
+    `SELECT ac.id::text AS id, ac.kind, ac.created_at, ac.meta, ac.album_id, ac.memory_id, ac.user_id,
+            u.name AS user_name, (u.avatar IS NOT NULL) AS has_avatar, COALESCE(octet_length(u.avatar), 0) AS avatar_v,
+            a.name AS album_name, a.color AS album_color,
+            (mm.id IS NOT NULL) AS memory_exists
+     FROM activity ac
+     JOIN users u ON u.id = ac.user_id
+     LEFT JOIN albums a ON a.id = ac.album_id
+     LEFT JOIN memories mm ON mm.id = ac.memory_id
+     WHERE ac.user_id <> $1
+       AND (
+         ac.album_id IN (SELECT album_id FROM album_members WHERE user_id = $1)
+         OR (ac.album_id IS NULL AND ac.user_id IN (
+           SELECT m2.user_id FROM album_members m1
+           JOIN album_members m2 ON m2.album_id = m1.album_id
+           WHERE m1.user_id = $1))
+       )
+       AND ($2::timestamptz IS NULL OR ac.created_at > $2::timestamptz)
+       AND ($3::bigint IS NULL OR ac.id < $3::bigint)
+     ORDER BY ac.id DESC
+     LIMIT $4`,
+    [req.userId, since, before, limit],
+  )
+  res.json(rows)
+})
+
+/* Notificaciones: el teléfono registra su token de Firebase */
+app.post('/api/push/token', auth, async (req: AuthedRequest, res) => {
+  const token = str(req.body.token, 4096)
+  if (!token) throw new HttpError(400, 'Falta el token')
+  await pool.query(
+    `INSERT INTO push_tokens (token, user_id, platform) VALUES ($1, $2, $3)
+     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = NOW()`,
+    [token, req.userId, str(req.body.platform, 20) || 'android'],
+  )
+  res.status(204).end()
+})
+
+app.delete('/api/push/token', auth, async (req: AuthedRequest, res) => {
+  await pool.query(`DELETE FROM push_tokens WHERE token = $1 AND user_id = $2`, [str(req.body?.token, 4096), req.userId])
   res.status(204).end()
 })
 

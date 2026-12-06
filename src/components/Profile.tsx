@@ -17,9 +17,11 @@ import {
   useMediaUrl,
 } from '../lib'
 import type { AlbumSummary, SessionUser, UserStats } from '../types'
+import { useMobileUi } from '../mobile'
+import { MobileProfile } from './MobileProfile'
 import { Avatar, Icon, Spinner, useToast } from './ui'
 
-function StoryCard({ album, onOpen, index }: { album: AlbumSummary; onOpen: () => void; index: number }) {
+export function StoryCard({ album, onOpen, index }: { album: AlbumSummary; onOpen: () => void; index: number }) {
   const cover = useBlob(albumCoverPath(album))
   const thumb = useMediaUrl(album.preview_ids[0], 'thumb', !cover && Boolean(album.preview_ids[0]))
   const img = cover ?? thumb
@@ -101,6 +103,7 @@ export function Profile({
   onLogout: () => void
 }) {
   const toast = useToast()
+  const mobile = useMobileUi()
   const [stats, setStats] = useState<UserStats | null>(null)
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -172,6 +175,85 @@ export function Profile({
     ['pin', 'Lugares', stats?.places],
   ]
 
+  const editForm = (
+    <form className="profile-form" onSubmit={saveProfile}>
+      <div className="field-row">
+        <label className="field">
+          <span>Nombre</span>
+          <input name="name" defaultValue={user.name} required maxLength={80} />
+        </label>
+        <label className="field">
+          <span>
+            <Icon name="cake" size={14} /> Cumpleaños
+          </span>
+          <input name="birthday" type="date" defaultValue={user.birthday ?? ''} max={todayIso()} />
+        </label>
+      </div>
+      <label className="field">
+        <span>Sobre ti</span>
+        <textarea
+          name="bio"
+          rows={2}
+          maxLength={300}
+          defaultValue={user.bio}
+          placeholder="Algo que quieras que vean quienes comparten álbumes contigo"
+        />
+      </label>
+      <div className="row-end">
+        <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>
+          Cancelar
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          Guardar
+        </button>
+      </div>
+    </form>
+  )
+  const pwForm = (
+    <motion.form
+      className="pw-form glass"
+      onSubmit={savePassword}
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: 'auto' }}
+    >
+      <input name="current" type="password" placeholder="Contraseña actual" required autoComplete="current-password" />
+      <input name="next" type="password" placeholder="Nueva (mín. 6)" minLength={6} required autoComplete="new-password" />
+      <input name="confirm" type="password" placeholder="Repite la nueva" minLength={6} required autoComplete="new-password" />
+      <button type="submit" className="btn btn-primary btn-sm">
+        Cambiar
+      </button>
+    </motion.form>
+  )
+
+  if (mobile) return (
+    <MobileProfile
+      user={user}
+      albums={albums}
+      stats={statItems}
+      photos={photos}
+      stories={stories}
+      busy={busy}
+      editing={editing}
+      pwOpen={pwOpen}
+      editForm={editForm}
+      pwForm={pwForm}
+      onEdit={() => setEditing(true)}
+      onPassword={() => setPwOpen((v) => !v)}
+      onLogout={onLogout}
+      onPickAvatar={() => avatarInput.current?.click()}
+      avatarInput={
+        <input
+          ref={avatarInput}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => e.target.files?.[0] && uploadAvatar(e.target.files[0])}
+        />
+      }
+      onOpenAlbum={onOpenAlbum}
+    />
+  )
+
   return (
     <main className="page profile">
       <motion.section
@@ -202,38 +284,7 @@ export function Profile({
         </div>
 
         {editing ? (
-          <form className="profile-form" onSubmit={saveProfile}>
-            <div className="field-row">
-              <label className="field">
-                <span>Nombre</span>
-                <input name="name" defaultValue={user.name} required maxLength={80} />
-              </label>
-              <label className="field">
-                <span>
-                  <Icon name="cake" size={14} /> Cumpleaños
-                </span>
-                <input name="birthday" type="date" defaultValue={user.birthday ?? ''} max={todayIso()} />
-              </label>
-            </div>
-            <label className="field">
-              <span>Sobre ti</span>
-              <textarea
-                name="bio"
-                rows={2}
-                maxLength={300}
-                defaultValue={user.bio}
-                placeholder="Algo que quieras que vean quienes comparten álbumes contigo"
-              />
-            </label>
-            <div className="row-end">
-              <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>
-                Cancelar
-              </button>
-              <button type="submit" className="btn btn-primary" disabled={busy}>
-                Guardar
-              </button>
-            </div>
-          </form>
+          editForm
         ) : (
           <div className="profile-info">
             <h1 className="phero-name">{user.name}</h1>
@@ -265,21 +316,7 @@ export function Profile({
                 <Icon name="logout" size={16} /> Cerrar sesión
               </button>
             </div>
-            {pwOpen && (
-              <motion.form
-                className="pw-form glass"
-                onSubmit={savePassword}
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-              >
-                <input name="current" type="password" placeholder="Contraseña actual" required autoComplete="current-password" />
-                <input name="next" type="password" placeholder="Nueva (mín. 6)" minLength={6} required autoComplete="new-password" />
-                <input name="confirm" type="password" placeholder="Repite la nueva" minLength={6} required autoComplete="new-password" />
-                <button type="submit" className="btn btn-primary btn-sm">
-                  Cambiar
-                </button>
-              </motion.form>
-            )}
+            {pwOpen && pwForm}
           </div>
         )}
         </div>
@@ -353,12 +390,12 @@ export function Profile({
   )
 }
 
-function ProfileThumb({ id }: { id: string }) {
+export function ProfileThumb({ id }: { id: string }) {
   const url = useMediaUrl(id, 'thumb')
   return url ? <img src={url} alt="" draggable={false} /> : <span className="pphoto-empty" />
 }
 
-function ProfileBanner({ ids }: { ids: string[] }) {
+export function ProfileBanner({ ids }: { ids: string[] }) {
   return (
     <div className="phero-banner" aria-hidden="true">
       {ids.map((id) => (
